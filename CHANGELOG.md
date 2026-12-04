@@ -10,6 +10,8 @@ the notes of the version's GitHub Release.
 
 ## [Unreleased]
 
+## [0.1.1] - 2026-12-04
+
 ### Added
 
 - First version: one Solar Manager gateway read through the official v3 cloud
@@ -39,3 +41,6 @@ the notes of the version's GitHub Release.
   size is counted only on the 5-minute grid (otherwise logged once); without a
   readable server date, a saved position ahead of the local clock waits instead
   of being placed again; a value of 0 is no longer logged as a held jump.
+
+[Unreleased]: https://github.com/LM1LC3N7/gladys-solar-manager/compare/v0.1.1...HEAD
+[0.1.1]: https://github.com/LM1LC3N7/gladys-solar-manager/releases/tag/v0.1.1
