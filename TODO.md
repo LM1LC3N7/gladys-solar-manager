@@ -127,3 +127,7 @@ to date at the end of every milestone.
 - Whether `iW` / `eW` are both present or only one, and whether `soc` is
   absent without a battery (the battery device appears only with a `soc`).
 - Rate limits, if any (429, `Retry-After`).
+
+## Next patch
+
+- Review r3 minors (`_lots/lot28/reviews/solar-manager-r3.md`): a constant offset of more than 15 s (e.g. `t` in the middle of the period) counts nothing, forever, while the status stays "Connected": show it in the status; reviewer mutant T4 survives: add an app test where a cursor ahead is placed back when the response is dated.
