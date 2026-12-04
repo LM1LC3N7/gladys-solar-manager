@@ -17,6 +17,11 @@ to date at the end of every milestone.
       window of 2 h for missing or late buckets, one bucket size, older live
       dates and stale republication refused, final `stop()`, backoff doubling,
       6-hour statistics window, budget test, `/data` size checked first.
+- [x] **Review r2 corrections** (2026-12-04): guard dated by the time the
+      counted buckets cover (a late fill is no jump), buckets known by their
+      slot on the 5-minute grid (15 s tolerance), a lowered bucket tested, no
+      cursor placed again without a readable `Date`, an answer without
+      `interval` taken only on the grid.
 - [ ] **Milestone 2 — real account**: run against a real account and gateway
       (see below), turn the answers (anonymized) into fixtures, fix what
       differs.
@@ -59,19 +64,31 @@ to date at the end of every milestone.
   `/data`): only growth is added, never a drop. A bucket missing, empty or
   incomplete is waited for until 2 h after its end, then closed (logged).
   Overcounting is irreparable (an index never drops, Gladys counts every rise),
-  undercounting is not: in doubt, less. Duplicate `t`: the smaller value; a
-  bucket off the 5-minute grid of the cursor: not counted; an answer whose
-  `interval` is not 300: nothing counted, tried at the next read. A cursor
+  undercounting is not: in doubt, less. A bucket is known by its slot on the
+  5-minute UTC grid (its `t` rounded, within 15 s: the first sample of a bucket
+  may come a few seconds after it starts); further off: not counted. Two `t` in
+  one slot: the smaller value. An answer whose `interval` is not 300: nothing
+  counted, tried at the next read; without `interval` (optional in the spec):
+  taken as 300 only when every `t` is on the grid and two slots in a row are
+  300 s apart, otherwise nothing counted (logged once). A cursor
   that grew after a late fill is not undone: a bucket the cloud LOWERS after it
-  was counted keeps the higher value (10 min of settling first).
+  was counted keeps the higher value (10 min of settling first; tested, review
+  r2 I3): the overcount is bounded by what was taken off.
 - **Cursor in source time (review r1, I1)**: never capped by the local clock in
   `/data` (a gateway without RTC restarts with an old time); the statistics
   window is placed by the `Date` of the live answer just read; a cursor more
   than 1 h ahead of it is placed again (nothing counted up to there, logged).
+  Only with a readable `Date` (review r2, m1): without it the time is the local
+  clock, which may be the wrong one, so a cursor ahead waits (no statistics
+  read, nothing counted, logged once) until a dated answer.
 - **Window of 6 h at most per statistics read** (review r1, m3): an outage is
   caught up read after read (a day in about an hour); whether the API refuses
   or cuts longer windows is not documented (to check on a real account).
-- **Guard dated with the source time** (end of the last bucket counted), not the
+- **Guard dated with the time covered** (review r2, I1): the cursor plus 5 min
+  for each bucket of the open window that brought energy, not the end of the
+  newest bucket: energy filled late into older buckets moves the date on, so a
+  gateway buffer after an outage is no jump, and the index still never rises
+  faster than `max_power_kw` over the time it covers. Source time, not the
   wall clock: no local clock in its decision.
 - **Freshness**: live values published only when `t` is newer than the last one
   seen and less than 2 h old by the server's `Date` (more than 5 min ahead:

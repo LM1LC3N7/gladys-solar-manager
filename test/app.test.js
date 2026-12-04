@@ -152,6 +152,133 @@ test('a bucket out of bounds, negative or not a number is not counted', async (t
   assert.ok(after - before < 10_000_000);
 });
 
+test('a gateway offline 100 minutes, its buffer 20 minutes after the live values: counted, no index held', async (t) => {
+  const clock = testClock({ start: START });
+  // 1.8 kW of production (150 Wh a bucket), max_power_kw 6.
+  const gapFrom = Date.UTC(2026, 5, 15, 10, 30);
+  const gapTo = gapFrom + 100 * MINUTE;
+  const cloud = fakeCloud(clock, {
+    range: ({ query, now }) => {
+      const answer = rangeOf(Date.parse(query.from), Date.parse(query.to), () => ({
+        pWh: 150,
+        cWh: 40,
+        iWh: 50,
+        eWh: 60,
+      }));
+      // Nothing of the outage until its buffer arrives, 20 minutes after it ended.
+      const buffered = now >= gapTo + 20 * MINUTE;
+      answer.data = answer.data.filter((b) => {
+        const time = Date.parse(b.t);
+        return buffered || time < gapFrom || time >= gapTo;
+      });
+      return answer;
+    },
+  });
+  const store = createMemoryStore();
+  const { gladys, createAll, wait, logger, app } = await setup(t, {
+    clock,
+    cloud,
+    store,
+    config: { ...CONFIG, max_power_kw: 6 },
+  });
+  await createAll();
+  const cursor = store.data.sites[SM_ID].cursor;
+  await wait(gapTo + 40 * MINUTE - clock.now());
+  const site = store.data.sites[SM_ID];
+  assert.doesNotMatch(status(gladys).message.en, /held back/);
+  assert.equal(logger.lines.filter((l) => /held back|still missing/.test(l)).length, 0);
+  // Every bucket counted, the 20 of the outage included, each once.
+  assert.ok(site.at > gapTo, 'past the outage');
+  assert.equal(site.wh.production, ((site.at - cursor) / BUCKET) * 150);
+  assert.equal(site.wh.import, ((site.at - cursor) / BUCKET) * 50);
+  // The indexes of Gladys follow what was counted.
+  assert.equal(gladys.fake.lastState(F('site', 'production_index')), site.wh.production / 1000);
+  assert.equal(gladys.fake.lastState(F('grid', 'import_index')), site.wh.import / 1000);
+  // A rise no installation of 6 kW can make in 15 minutes stays held.
+  const shown = site.wh.production / 1000;
+  app.memory.sites[SM_ID].wh.production += 50_000;
+  await wait(15 * MINUTE);
+  assert.match(status(gladys).message.en, /Index held back/);
+  assert.equal(gladys.fake.lastState(F('site', 'production_index')), shown);
+});
+
+test('no readable Date and a cursor ahead of the local clock: nothing placed nor counted, the module waits', async (t) => {
+  const clock = testClock({ start: START });
+  const serverNow = clock.now;
+  let offset = 0;
+  let noDate = false;
+  clock.now = () => serverNow() + offset;
+  // The cloud keeps the real time; without its Date the app only has the local clock.
+  const undated = (answer) => (noDate ? reply(200, answer, { date: undefined }) : answer);
+  const cloud = fakeCloud(
+    { now: serverNow },
+    {
+      stream: ({ now }) => undated(liveOf(now)),
+      range: ({ query }) => undated(rangeOf(Date.parse(query.from), Date.parse(query.to))),
+    },
+  );
+  const store = createMemoryStore();
+  const { wait, logger, createAll } = await setup(t, { clock, cloud, store });
+  await createAll();
+  const cursor = store.data.sites[SM_ID].cursor;
+  await wait(15 * MINUTE);
+  const counted = store.data.sites[SM_ID].wh.production;
+  assert.ok(counted > 0);
+  const ranges = cloud.count('range');
+  // The local clock 4 hours behind, and no Date in the answers.
+  offset = -4 * HOUR;
+  noDate = true;
+  await wait(HOUR);
+  assert.equal(cloud.count('range'), ranges, 'no statistics read');
+  assert.equal(store.data.sites[SM_ID].cursor >= cursor, true, 'the cursor not placed again');
+  assert.equal(store.data.sites[SM_ID].wh.production, counted, 'nothing counted');
+  assert.equal(logger.lines.filter((l) => /no readable Date/.test(l)).length, 1, 'said once');
+  // The Date back: counted from the cursor, nothing twice.
+  noDate = false;
+  await wait(15 * MINUTE);
+  assert.ok(cloud.count('range') > ranges);
+  const site = store.data.sites[SM_ID];
+  assert.ok(site.wh.production > counted);
+  assert.equal(site.wh.production, ((site.at - cursor) / BUCKET) * 100, 'each bucket once');
+});
+
+test('statistics without interval: counted on the 5-minute grid, else nothing counted and said once', async (t) => {
+  const clock = testClock({ start: START });
+  let shift = 0;
+  let wide = false;
+  const cloud = fakeCloud(clock, {
+    range: ({ query }) => {
+      const { data } = rangeOf(Date.parse(query.from), Date.parse(query.to), () => ({
+        pWh: wide ? 300 : 100,
+      }));
+      return {
+        data: data
+          .filter((b) => !wide || Date.parse(b.t) % (3 * BUCKET) === 0)
+          .map((b) => ({ ...b, t: new Date(Date.parse(b.t) + shift).toISOString() })),
+      };
+    },
+  });
+  const store = createMemoryStore();
+  const { wait, logger, createAll } = await setup(t, { clock, cloud, store });
+  await createAll();
+  const cursor = store.data.sites[SM_ID].cursor;
+  assert.equal(typeof cursor, 'number', 'placed from an answer without interval');
+  await wait(15 * MINUTE);
+  const counted = store.data.sites[SM_ID].wh.production;
+  assert.ok(counted > 0);
+  assert.equal(counted, ((store.data.sites[SM_ID].at - cursor) / BUCKET) * 100);
+  // Off the grid (one minute late), without interval: nothing counted, logged once.
+  shift = MINUTE;
+  await wait(50 * MINUTE);
+  assert.equal(store.data.sites[SM_ID].wh.production, counted);
+  // On the grid but 15 minutes apart (a 900 s answer), without interval: nothing counted.
+  shift = 0;
+  wide = true;
+  await wait(50 * MINUTE);
+  assert.equal(store.data.sites[SM_ID].wh.production, counted);
+  assert.equal(logger.lines.filter((l) => /without a bucket size/.test(l)).length, 1);
+});
+
 test('the counters are saved before publication: a failed save publishes nothing, counts nothing twice', async (t) => {
   const store = createMemoryStore();
   const { gladys, createAll, wait, cloud } = await setup(t, { store });

@@ -8,6 +8,7 @@ import assert from 'node:assert/strict';
 import http from 'node:http';
 import { apiKeyOf, normalizeConfig, smIdOf } from '../src/config.js';
 import { countBuckets, kwhOf, rangeWindow } from '../src/energy.js';
+import { IndexGuard } from '../src/guard.js';
 import {
   SolarError,
   createTransport,
@@ -96,10 +97,11 @@ test('model: statistics sorted, bounded, unreadable entries dropped', () => {
 
 const HOUR = 60 * MINUTE;
 const bucket = (t, wh) => ({ t, wh });
-/** Full 100 Wh buckets from `from` (included) to `to` (excluded). */
+/** Full 100 Wh buckets on the 5-minute grid from `from` (included) to `to` (excluded). */
 const full = (from, to, wh = { production: 100 }) => {
   const list = [];
-  for (let t = from; t < to; t += BUCKET) list.push(bucket(t, { ...wh }));
+  for (let t = Math.ceil(from / BUCKET) * BUCKET; t < to; t += BUCKET)
+    list.push(bucket(t, { ...wh }));
   return list;
 };
 /** One statistics read: the window of the site, then the count (as the app does). */
@@ -171,6 +173,105 @@ test('energy: a bucket twice in one answer counts once (the smaller value)', () 
   // The same again: nothing more; the larger value later: only the growth.
   const again = read(out.site, START, twice);
   assert.equal(again.site.wh.production, 200);
+});
+
+test('energy: a bucket is known by its 5-minute slot: times a few seconds off the grid count, once per slot', () => {
+  const now = START;
+  // Placed on a bucket whose time is 2 s after the grid: the cursor stays on the grid.
+  const t0 = Math.floor((now - 30 * MINUTE) / BUCKET) * BUCKET;
+  const first = read(undefined, now, [
+    bucket(t0, { production: 100 }),
+    bucket(t0 + BUCKET + 2000, { production: 100 }),
+  ]);
+  assert.equal(first.placed, true);
+  assert.equal(first.site.cursor, t0 + 2 * BUCKET, 'the end of the slot, on the grid');
+  // Then 3 hours of buckets on the grid: every one counted.
+  const later = now + 3 * HOUR;
+  const after = read(first.site, later, (from, to) => full(from, to));
+  const settled = Math.floor((later - 10 * MINUTE) / BUCKET) * BUCKET;
+  assert.equal(after.site.wh.production, ((settled - first.site.cursor) / BUCKET) * 100);
+  // A cursor saved off the grid (an older version) is brought back onto it.
+  const off = read({ ...placed, cursor: C0 + 2000 }, now, (from, to) => full(from, to));
+  assert.ok(off.site.wh.production > 0);
+  assert.equal(off.site.cursor % BUCKET, 0);
+  // Times 0 to 6 s into their slot (the first sample): 34 buckets of 100 Wh, 3,400 Wh.
+  const shifted = full(C0, C0 + 34 * BUCKET).map((b, i) => bucket(b.t + (i % 7) * 1000, b.wh));
+  const out = read(placed, C0 + 34 * BUCKET + 10 * MINUTE, shifted);
+  assert.equal(out.site.wh.production, 3400, '3,400 Wh counted of 3,400');
+  // Two times in the same slot: counted once, the smaller value.
+  const two = read(placed, START, [
+    bucket(C0 + 1000, { production: 100 }),
+    bucket(C0 + 4000, { production: 90 }),
+    bucket(C0 + BUCKET - 3000, { production: 80 }),
+  ]);
+  assert.equal(two.site.wh.production, 170, 'slot C0: 90 (the smaller), slot C0+5 min: 80');
+  // Further than the tolerance (30 s): not counted.
+  const far = read(placed, START, [bucket(C0 + 30_000, { production: 100 })]);
+  assert.equal(far.site.wh.production, 0);
+});
+
+test('energy: a bucket the cloud lowers after it was counted: nothing taken back, the higher value kept', () => {
+  const first = read(placed, START, [bucket(C0, { production: 100 })]);
+  assert.equal(first.site.wh.production, 100);
+  const lowered = read(first.site, START, [bucket(C0, { production: 80 })]);
+  assert.equal(lowered.site.wh.production, 100, 'the total never drops');
+  assert.equal(lowered.site.seen[C0].production, 100, 'seen keeps the higher value');
+  assert.equal(lowered.counted, 0);
+  // Back to 120: only the growth above 100.
+  const higher = read(lowered.site, START, [bucket(C0, { production: 120 })]);
+  assert.equal(higher.site.wh.production, 120);
+});
+
+test('energy: the guard date covers a late fill: no jump held, a real jump still held', () => {
+  // 1.8 kW (150 Wh a bucket), max 6 kW; the gateway offline 100 minutes, then
+  // the newer buckets first and its buffer 20 minutes later.
+  const kw = { production: 150 };
+  const start = C0;
+  const gapFrom = start + 6 * BUCKET;
+  const gapTo = gapFrom + 20 * BUCKET;
+  const opts = { maxKw: 6 };
+  const before = read(placed, gapFrom + 10 * MINUTE, (from, to) => full(from, to, kw), opts);
+  const guard = new IndexGuard(undefined, undefined, undefined, { maxKw: 6, slackKwh: 0.5 });
+  assert.equal(guard.accept(kwhOf(before.site.wh.production), before.site.at), true);
+  // Back online: the buckets after the gap only.
+  const back = gapTo + 20 * MINUTE;
+  const live = read(
+    before.site,
+    back,
+    (from, to) => full(from, to, kw).filter((b) => b.t < gapFrom || b.t >= gapTo),
+    opts,
+  );
+  assert.equal(guard.accept(kwhOf(live.site.wh.production), live.site.at), true);
+  // The buffer 20 minutes later: 3 kWh of older buckets, the date moves 100 minutes.
+  const filled = read(live.site, back + 20 * MINUTE, (from, to) => full(from, to, kw), opts);
+  assert.equal(filled.site.at - live.site.at >= 20 * BUCKET, true);
+  const counted = filled.site.wh.production;
+  assert.equal(guard.accept(kwhOf(counted), filled.site.at), true, 'a late fill is no jump');
+  assert.equal(guard.held, undefined);
+  assert.equal(guard.last.value, kwhOf(counted), 'the index follows what was counted');
+  // Never past the time covered: no more than the buckets counted.
+  assert.ok(filled.site.at <= back + 20 * MINUTE - 10 * MINUTE);
+  // A rise faster than 6 kW over the time covered stays held.
+  assert.equal(guard.accept(kwhOf(counted) + 2, filled.site.at + BUCKET), false);
+  assert.equal(guard.held.direction, 'up');
+});
+
+test('energy: a cursor ahead of a clock that is not the server Date is never placed again', () => {
+  const ahead = {
+    cursor: C0 + 4 * HOUR,
+    at: C0 + 4 * HOUR,
+    wh: { production: 500 },
+    seen: {},
+  };
+  const out = read(ahead, START, (from, to) => full(from, to), { dated: false });
+  assert.equal(out.waiting, true);
+  assert.equal(out.placed, false);
+  assert.equal(out.site.cursor, ahead.cursor, 'not moved back');
+  assert.equal(out.site.wh.production, 500, 'nothing counted');
+  // With the server's Date: placed again (nothing counted up to there).
+  const dated = read(ahead, START, (from, to) => full(from, to));
+  assert.equal(dated.placed, true);
+  assert.equal(dated.site.wh.production, 500);
 });
 
 test('energy: missing, empty or late buckets are waited for 2 hours, then left; only growth added', () => {

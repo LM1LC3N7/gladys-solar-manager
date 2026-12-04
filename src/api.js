@@ -13,6 +13,10 @@ export const headersOf = (apiKey) => ({
   'User-Agent': USER_AGENT,
 });
 
+/** Whether an answer carries a readable Date header. */
+export const datedOf = (headers) =>
+  Number.isFinite(Date.parse(typeof headers?.date === 'string' ? headers.date : ''));
+
 /** The server's time of an answer (its Date header), else the local `now`. */
 export function serverTimeOf(headers, now) {
   const at = Date.parse(typeof headers?.date === 'string' ? headers.date : '');
@@ -20,7 +24,8 @@ export function serverTimeOf(headers, now) {
 }
 
 /**
- * GET one path -> `{ json, serverNow }`; a SolarError otherwise. `primary`:
+ * GET one path -> `{ json, serverNow, dated }` (`dated`: `serverNow` is the
+ * server's Date header, not the local clock); a SolarError otherwise. `primary`:
  * the live read (its 401 is a refused key).
  */
 export async function apiGet(transport, path, { apiKey, primary, now, signal, timeout, query }) {
@@ -32,7 +37,11 @@ export async function apiGet(transport, path, { apiKey, primary, now, signal, ti
   }
   const error = statusError(res, { primary, now });
   if (error) throw error;
-  return { json: parseJson(res.body), serverNow: serverTimeOf(res.headers, now) };
+  return {
+    json: parseJson(res.body),
+    serverNow: serverTimeOf(res.headers, now),
+    dated: datedOf(res.headers),
+  };
 }
 
 export const readStream = (transport, smId, options) =>

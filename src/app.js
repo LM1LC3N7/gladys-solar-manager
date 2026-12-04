@@ -30,7 +30,7 @@ import { readRange, readStream } from './api.js';
 import { normalizeConfig } from './config.js';
 import { INDEX_SLACK_KWH, LIMITS, MINUTE, TIMINGS } from './constants.js';
 import { KINDS, buildDevice, counterFeatures, deviceIds, kindsOf, liveStates } from './devices.js';
-import { countBuckets, kwhOf, rangeWindow } from './energy.js';
+import { countBuckets, kwhOf, rangeWindow, slotOf } from './energy.js';
 import { IndexGuard } from './guard.js';
 import { SolarError, errorReason, httpsTransport, networkError } from './http.js';
 import { FEATURE_NAMES, T, age, join } from './i18n.js';
@@ -84,6 +84,25 @@ function within(promise, ms, timers, fallback) {
       timer = timers.setTimeout(() => resolve(fallback), ms);
     }),
   ]);
+}
+
+/**
+ * An answer without `interval` is taken in buckets of `stepMs` only when
+ * every time is on that grid and two slots in a row are `stepMs` apart (a
+ * 900 s or 3600 s answer is on the grid too, never that close). Empty: nothing
+ * to count either way.
+ */
+function onBucketGrid(buckets, stepMs) {
+  if (buckets.length === 0) return true;
+  let previous;
+  let closest = Infinity;
+  for (const { t } of buckets) {
+    const slot = slotOf(t, stepMs);
+    if (slot === undefined) return false;
+    if (previous !== undefined && slot !== previous) closest = Math.min(closest, slot - previous);
+    previous = slot;
+  }
+  return closest === stepMs;
 }
 
 /** The value Gladys holds for a feature of a created device, when it says so. */
@@ -505,7 +524,7 @@ export class SolarManagerApp {
     if (generation !== this.generation) return;
     await this.liveRead(live, mono);
     if (generation !== this.generation) return;
-    await this.maybeRange(generation, mono, live.serverNow);
+    await this.maybeRange(generation, mono, live.serverNow, live.dated);
     if (generation !== this.generation) return;
     // The source time of the live values and the guard states, for a restart.
     await this.save();
@@ -575,16 +594,18 @@ export class SolarManagerApp {
 
   /**
    * The statistics, every 15 minutes (doubled up to 1 hour after a 401/403),
-   * placed by the server's clock of the live answer just read (`serverNow`).
+   * placed by the server's clock of the live answer just read (`serverNow`;
+   * `dated`: it is the answer's Date header, not the local clock).
    */
-  async maybeRange(generation, mono, serverNow = this.now()) {
+  async maybeRange(generation, mono, serverNow = this.now(), dated = false) {
     const step = Math.max(TIMINGS.rangeEvery, this.rangeStep);
     if (this.lastRangeAt !== undefined && mono < this.lastRangeAt + step) return;
-    this.lastRangeAt = mono;
-    this.memory.lastRangeAt = this.now();
     const { smId } = this.config;
     const stepMs = TIMINGS.bucket * 1000;
     const site = this.memory.sites[smId];
+    if (this.cursorWaits(site, serverNow, dated)) return;
+    this.lastRangeAt = mono;
+    this.memory.lastRangeAt = this.now();
     const { from, to } = rangeWindow(site, serverNow, { stepMs });
     // Nothing can have ended yet (a cursor just ahead of the server's clock).
     if (to - from < stepMs) return;
@@ -621,13 +642,27 @@ export class SolarManagerApp {
       return;
     }
     // Only an answer in the buckets asked for: another size would overlap them.
-    if (parsed.interval !== TIMINGS.bucket) {
+    // Without `interval` (optional in the spec), 300 s only when every time is
+    // on the 5-minute grid and two slots in a row are 5 minutes apart.
+    if (parsed.interval === undefined) {
+      if (!onBucketGrid(parsed.buckets, stepMs)) {
+        if (!this.warnedNoInterval) {
+          this.warnedNoInterval = true;
+          this.logger.warn(
+            `Solar Manager answered the statistics without a bucket size, off the ${TIMINGS.bucket} s grid: nothing counted, tried again later`,
+          );
+        }
+        return;
+      }
+      this.warnedNoInterval = false;
+    } else if (parsed.interval !== TIMINGS.bucket) {
       this.logger.warn(
-        `Solar Manager answered the statistics in buckets of ${parsed.interval ?? '?'} s, not ${TIMINGS.bucket} s: nothing counted, tried again later`,
+        `Solar Manager answered the statistics in buckets of ${parsed.interval} s, not ${TIMINGS.bucket} s: nothing counted, tried again later`,
       );
       return;
     }
-    if (site?.cursor !== undefined && site.cursor > answer.serverNow + TIMINGS.cursorAhead) {
+    if (this.cursorWaits(site, answer.serverNow, answer.dated)) return;
+    if (typeof site?.cursor === 'number' && site.cursor > answer.serverNow + TIMINGS.cursorAhead) {
       this.logger.warn(
         'The saved energy cursor is ahead of the clock of Solar Manager: placed again (nothing counted up to now)',
       );
@@ -644,6 +679,7 @@ export class SolarManagerApp {
       to,
       maxKw: this.config.maxKw,
       seed: this.seedOf(smId),
+      dated: answer.dated,
     });
     if (skipped > 0) {
       this.logger.warn(`${skipped} energy value(s) of Solar Manager out of bounds: not counted`);
@@ -669,7 +705,28 @@ export class SolarManagerApp {
     this.applyCounters();
   }
 
-  /** The source time of the saved counters: the end of the last bucket that brought energy. */
+  /**
+   * A saved cursor more than an hour ahead of a time that is NOT the server's
+   * Date (no readable header: the local clock): the clock may be wrong, not
+   * the cursor. Nothing is read nor placed again (that could count twice):
+   * the module waits for a dated answer. Said once in the log.
+   */
+  cursorWaits(site, serverNow, dated) {
+    const ahead = typeof site?.cursor === 'number' && site.cursor > serverNow + TIMINGS.cursorAhead;
+    if (!ahead || dated) {
+      this.warnedUndated = false;
+      return false;
+    }
+    if (!this.warnedUndated) {
+      this.warnedUndated = true;
+      this.logger.warn(
+        'The saved energy cursor is ahead of the local clock and Solar Manager sent no readable Date: nothing counted until it does',
+      );
+    }
+    return true;
+  }
+
+  /** The source time of the saved counters: the time covered by the buckets counted. */
   get dataAt() {
     const site = this.memory.sites[this.config.smId];
     const at = site?.at ?? site?.cursor;
@@ -883,7 +940,7 @@ export class SolarManagerApp {
 
   /**
    * The counters saved in /data -> Gladys, for the created features. The
-   * indexes pass their guard, dated with the end of the last bucket counted
+   * indexes pass their guard, dated with the time the counted buckets cover
    * (source time): a plausible value is published; while one is held, the
    * last accepted one is sent again; never 0.
    */
@@ -907,7 +964,8 @@ export class SolarManagerApp {
         const { guard } = this.guardOf(featureId, device, role);
         const plausible = guard.accept(value, this.dataAt);
         this.memory.indexes[featureId] = guard.state();
-        if (!plausible) {
+        // A value of 0 is never published, but it is no jump: said only when held.
+        if (!plausible && guard.held) {
           this.logger.warn(
             `Solar Manager ${role} ${guard.held?.direction === 'down' ? 'drop' : 'jump'} held back: the "Accept the held indexes" button takes it`,
           );

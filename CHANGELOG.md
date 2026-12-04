@@ -32,3 +32,10 @@ the notes of the version's GitHub Release.
 - An unreadable live answer now doubles the wait at each failure, as documented.
 - `/data`: the file size is checked before the file is read.
 - Docs: the real reason why key rotation must stay off.
+- Energy indexes: the buffer a gateway sends after an outage is no longer held
+  back as a jump (the guard is dated by the time the counted periods cover).
+- Energy counters: a period dated a few seconds off the 5-minute grid is counted
+  (once per slot) instead of stopping the count; an answer without a period
+  size is counted only on the 5-minute grid (otherwise logged once); without a
+  readable server date, a saved position ahead of the local clock waits instead
+  of being placed again; a value of 0 is no longer logged as a held jump.

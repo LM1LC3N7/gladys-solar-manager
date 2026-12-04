@@ -60,9 +60,14 @@ the logs, the status nor the `/data` volume of the integration.
   for: read again at every read until 2 hours after its end (only what was added
   to it is counted), then left. What it counted is saved in `/data` before it is
   shown, so a restart counts nothing twice. In doubt it counts less: a period
-  above your maximum power, below zero or unreadable is not counted, nor an
-  answer in another period size than 5 minutes; after an outage, the backlog is
-  caught up 6 hours at a time, and periods older than 2 days are lost.
+  above your maximum power, below zero or unreadable is not counted, nor a period
+  dated more than 15 seconds off the 5-minute grid, nor an answer in another
+  period size than 5 minutes (an answer without a size counts only when its
+  periods are 5 minutes apart on that grid); a period the cloud lowers after it
+  was counted keeps its higher value; without a readable server date, a saved
+  position ahead of the local clock waits instead of starting again; after an
+  outage, the backlog is caught up 6 hours at a time, and periods older than 2
+  days are lost.
 - The **two indexes** (solar production, energy bought) are checked again before
   Gladys counts them: a drop or a jump is held back, shown in the status, and
   taken only when you click **Accept the held indexes**.

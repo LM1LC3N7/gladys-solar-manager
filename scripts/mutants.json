@@ -38,8 +38,8 @@
   {
     "name": "the first answer counted",
     "file": "src/energy.js",
-    "from": "    next.cursor = last.t + stepMs;",
-    "to": "    next.cursor = buckets[0].t;"
+    "from": "    next.cursor = last.slot + stepMs;",
+    "to": "    next.cursor = slots[0].slot;"
   },
   {
     "name": "counters published although the save failed",
@@ -140,8 +140,8 @@
   {
     "name": "the bucket size of the answer ignored (R4)",
     "file": "src/app.js",
-    "from": "    if (parsed.interval !== TIMINGS.bucket) {",
-    "to": "    if (false) {"
+    "from": "    } else if (parsed.interval !== TIMINGS.bucket) {",
+    "to": "    } else if (false) {"
   },
   {
     "name": "a request not counted in the daily budget (R7)",
@@ -214,5 +214,65 @@
     "file": "src/store.js",
     "from": "      if (!(info.size <= MAX_BYTES)) throw new StoreUnreadable('too large');",
     "to": ""
+  },
+  {
+    "name": "r2 I1: the guard dated by the end of the newest bucket (a late fill held as a jump)",
+    "file": "src/energy.js",
+    "from": "  next.at = Math.max(next.at ?? 0, covered);",
+    "to": "  next.at = Math.max(next.at ?? 0, ...Object.keys(next.seen).map((k) => Number(k) + stepMs));"
+  },
+  {
+    "name": "r2 I2: buckets matched by their exact time, not their slot",
+    "file": "src/energy.js",
+    "from": "  const slot = Math.round(t / stepMs) * stepMs;",
+    "to": "  const slot = t;"
+  },
+  {
+    "name": "r2 I2: no tolerance around the grid (a time far off taken)",
+    "file": "src/energy.js",
+    "from": "  return Math.abs(t - slot) <= toleranceMs ? slot : undefined;",
+    "to": "  return slot;"
+  },
+  {
+    "name": "r2 I2: a saved cursor off the grid kept off it",
+    "file": "src/energy.js",
+    "from": "typeof cursor === 'number' ? Math.round(cursor / stepMs) * stepMs : cursor;",
+    "to": "cursor;"
+  },
+  {
+    "name": "r2 I3 (S4): a bucket lowered by the cloud taken back",
+    "file": "src/energy.js",
+    "from": "      if (value <= before) continue;",
+    "to": "      if (value === before) continue;"
+  },
+  {
+    "name": "r2 m1: a cursor ahead placed again without a Date (energy)",
+    "file": "src/energy.js",
+    "from": "unreadable(next.cursor, serverNow, aheadMs) && !dated) {",
+    "to": "unreadable(next.cursor, serverNow, aheadMs) && false) {"
+  },
+  {
+    "name": "r2 m1: the statistics read without a Date while the cursor is ahead",
+    "file": "src/app.js",
+    "from": "    if (!ahead || dated) {",
+    "to": "    if (true) {"
+  },
+  {
+    "name": "r2 m1: the wait without a Date logged at every read",
+    "file": "src/app.js",
+    "from": "    if (!this.warnedUndated) {",
+    "to": "    if (true) {"
+  },
+  {
+    "name": "r2 m2: an answer without interval taken whatever its times",
+    "file": "src/app.js",
+    "from": "  return closest === stepMs;",
+    "to": "  return true;"
+  },
+  {
+    "name": "r2 m2: an answer without interval off the grid logged at every read",
+    "file": "src/app.js",
+    "from": "        if (!this.warnedNoInterval) {",
+    "to": "        if (true) {"
   }
 ]

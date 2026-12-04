@@ -62,6 +62,8 @@ export const TIMINGS = {
   cursorAhead: HOUR,
   /** The size of a bucket asked for (the API offers 300, 900, 3600). */
   bucket: 300,
+  /** A bucket time this close to the 5-minute UTC grid is taken as that slot; further: not counted. */
+  gridTolerance: 15 * SECOND,
   /** 429: Retry-After when given, within 1 minute and 6 hours; 15 minutes without it. */
   rateLimitMin: MINUTE,
   rateLimitMax: 6 * HOUR,

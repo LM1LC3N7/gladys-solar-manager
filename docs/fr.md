@@ -64,10 +64,14 @@ dans les journaux, le statut ni le volume `/data` de l'intégration.
   (seul ce qui s'y est ajouté est compté), puis laissée. Ce qu'elle a compté est
   enregistré dans `/data` avant d'être affiché : un redémarrage ne compte rien
   deux fois. Dans le doute elle compte moins : une période au-dessus de votre
-  puissance maximale, négative ou illisible n'est pas comptée, ni une réponse
-  dans une autre taille de période que 5 minutes ; après une panne, le retard est
-  rattrapé par tranches de 6 heures, et les périodes de plus de 2 jours sont
-  perdues.
+  puissance maximale, négative ou illisible n'est pas comptée, ni une période
+  datée à plus de 15 secondes de la grille de 5 minutes, ni une réponse dans une
+  autre taille de période que 5 minutes (une réponse sans taille ne compte que si
+  ses périodes sont espacées de 5 minutes sur cette grille) ; une période que le
+  cloud baisse après l'avoir donnée garde sa valeur haute ; sans date lisible du
+  serveur, une position enregistrée en avance sur l'horloge locale attend au lieu
+  de repartir ; après une panne, le retard est rattrapé par tranches de 6 heures,
+  et les périodes de plus de 2 jours sont perdues.
 - Les **deux index** (production solaire, énergie achetée) sont vérifiés encore
   avant que Gladys les compte : une baisse ou un saut est retenu, affiché dans le
   statut, et pris seulement quand vous cliquez sur **Accepter les index retenus**.
