@@ -1,45 +1,71 @@
 // -----------------------------------------------------------------------------
-// Integration configuration.
-//
-// The configuration is filled in by the user in Gladys, from the `config_schema`
-// declared in `gladys-assistant-integration.json`. The SDK fetches it for you
-// (`gladys.getConfig()`) and notifies you of every change through
-// `gladys.onConfigUpdated()`.
-//
-// This module only provides defaults and normalizes the received object, so the
-// rest of the code never has to deal with `undefined`.
+// The configuration of the manifest `config_schema`, normalized. The API key
+// is only kept in memory (Gladys keeps it in its database): never in /data,
+// a log, a status or an error.
 // -----------------------------------------------------------------------------
 
-// Defaults: they MUST stay consistent with the `default` values declared in the
-// `config_schema` of the manifest.
-export const DEFAULT_CONFIG = {
-  latitude: 48.8566, // Paris
-  longitude: 2.3522,
-  unit: 'celsius', // 'celsius' | 'fahrenheit'
-  // Seconds between two reads of the polled sensors. Gladys polls at most once
-  // a minute: slower intervals are applied by skipping polls (see
-  // createPoller in src/devices/index.js).
-  poll_frequency: 300,
-  // Reserved key (NOT in config_schema): because the manifest declares both
-  // 'local' and 'cloud' in its `transports` field, Gladys shows a standard
-  // "Prefer the local connection" toggle and sends the user's choice here.
-  // Read-only for the integration; defaults to true.
-  GLADYS_PREFER_LOCAL: true,
+import { LIMITS, MAX_POWER_KW, POLL_SECONDS } from './constants.js';
+
+/** Defaults, mirrored by the manifest (checked by test/manifest.test.js). */
+export const DEFAULTS = {
+  poll_seconds: POLL_SECONDS.default,
+  max_power_kw: MAX_POWER_KW.default,
+  language: 'fr',
+};
+
+export const LANGUAGES = ['fr', 'en'];
+
+const bounded = (raw, { min, max, default: fallback }) => {
+  if (raw === null || raw === undefined || raw === '' || typeof raw === 'boolean') {
+    return fallback;
+  }
+  const value = Number(raw);
+  return Number.isFinite(value) ? Math.round(Math.max(min, Math.min(max, value))) : fallback;
 };
 
 /**
- * Merge the user config with the defaults.
- * @param {Record<string, unknown>} raw config returned by the SDK
+ * The API key: printable ASCII without spaces, 8 to 512 characters (it goes
+ * into an HTTP header: no CR, LF nor control character), or ''.
  */
+export function apiKeyOf(raw) {
+  if (typeof raw !== 'string') return '';
+  const text = raw.trim();
+  return text.length >= 8 && text.length <= LIMITS.apiKeyLength && /^[\x21-\x7e]+$/.test(text)
+    ? text
+    : '';
+}
+
+/**
+ * The Solar Manager ID of the gateway (smId, 3 to 24 characters in the
+ * spec): letters, digits, `-` and `_` only (never `.`, `..`, `:`, `/`), or ''.
+ */
+export function smIdOf(raw) {
+  if (typeof raw !== 'string' && typeof raw !== 'number') return '';
+  const text = String(raw).trim();
+  return /^[A-Za-z0-9_-]{3,24}$/.test(text) ? text : '';
+}
+
 export function normalizeConfig(raw = {}) {
+  const language = String(raw?.language ?? DEFAULTS.language)
+    .trim()
+    .toLowerCase();
+  const apiKey = apiKeyOf(raw?.api_key);
+  const smId = smIdOf(raw?.sm_id);
   return {
-    ...DEFAULT_CONFIG,
-    ...raw,
-    // Force the types: config may arrive as strings from a form.
-    latitude: Number(raw.latitude ?? DEFAULT_CONFIG.latitude),
-    longitude: Number(raw.longitude ?? DEFAULT_CONFIG.longitude),
-    poll_frequency: Number(raw.poll_frequency ?? DEFAULT_CONFIG.poll_frequency),
-    // The preference is a boolean; anything but an explicit false means true.
-    GLADYS_PREFER_LOCAL: raw.GLADYS_PREFER_LOCAL !== false,
+    apiKey,
+    smId,
+    /** Why the configuration cannot be used: 'missing_key', 'bad_key', 'missing_id', 'bad_id'. */
+    problem: !String(raw?.api_key ?? '').trim()
+      ? 'missing_key'
+      : !apiKey
+        ? 'bad_key'
+        : !String(raw?.sm_id ?? '').trim()
+          ? 'missing_id'
+          : !smId
+            ? 'bad_id'
+            : undefined,
+    pollMs: bounded(raw?.poll_seconds, POLL_SECONDS) * 1000,
+    maxKw: bounded(raw?.max_power_kw, MAX_POWER_KW),
+    language: LANGUAGES.includes(language) ? language : DEFAULTS.language,
   };
 }

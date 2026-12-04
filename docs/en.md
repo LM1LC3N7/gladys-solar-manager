@@ -1,61 +1,88 @@
-# Demo Devices Template
+# Solar Manager for Gladys Assistant
 
-This is the user documentation of the integration. Gladys re-hosts this file
-and shows a permanent **Documentation** link to it in the Configuration screen
-(in the user's language, with English as the fallback) — it is when
-configuring that the user needs it most. Keep the short onboarding hints in
-the `section` blocks of the manifest `config_schema`; put the long
-step-by-step (screenshots, troubleshooting…) here.
+This integration reads your **Solar Manager** energy manager (Switzerland)
+through the official **Solar Manager cloud API (v3)**, **read only**: nothing is
+ever controlled (no heat pump, no car charger, no battery, no inverter).
+
+> Unofficial connector, **not affiliated with Solar Manager**. **Never tested with
+> a real account and never tested with a real device** (gateway) yet: it follows
+> the official API specification (Swagger "Solar Manager External API" 1.100.0)
+> and was tested against made-up answers only. Feedback is welcome on the Gladys
+> forum. Solar Manager is a trademark of its owner.
 
 ## What you get
 
-Six demo devices show up after installation: a weather station (real data
-from Open-Meteo), a switch, a dimmable light, a smart plug with power
-metering, a motion sensor and a camera.
+| Device                          | Feature                   | Unit / type                |
+| ------------------------------- | ------------------------- | -------------------------- |
+| **Solar Manager** (always)      | Solar power               | W, production              |
+|                                 | Solar production (index)  | kWh, **production index**  |
+|                                 | Solar production (30 min) | kWh, filled by Gladys      |
+|                                 | Home consumption (W)      | plain sensor               |
+|                                 | Home consumption (kWh)    | plain sensor (total)       |
+| **Solar Manager – grid**        | Bought from grid (index)  | kWh, **consumption index** |
+| (when the API gives it)         | Grid import (W)           | plain sensor               |
+|                                 | Grid export (W)           | plain sensor               |
+|                                 | Fed into grid (kWh)       | plain sensor (total)       |
+| **Solar Manager – battery**     | Battery charge            | %                          |
+| (when the API gives its charge) | Battery charging (W)      | plain sensor               |
+|                                 | Battery discharging (W)   | plain sensor               |
 
-## Configuration
+The grid is a device of its own: if your grid meter already feeds Gladys
+(another integration), leave this device out, otherwise the energy bought would
+be counted twice.
 
-1. Open the **Configuration** tab of the integration.
-2. Set the **latitude** and **longitude** the demo weather station should
-   observe (they default to Paris), and pick your temperature unit.
-   The **refresh interval** sets how often the weather station and the
-   plug's power are read: every 5 minutes by default, every minute at most.
-3. Save: the devices appear in the **Discovery** tab, ready to be added.
+## Setup
 
-The **Prefer the local connection** toggle drives the demo plug: it reports
-the channel it actually uses as a badge (local or cloud), with an orange dot
-when it runs degraded (local refused, cloud fallback).
+1. In your Solar Manager account, create an **API key** (the exact menu was not
+   checked with a real account: look in the account or developer settings of
+   the Solar Manager web app). Leave the **key rotation off**: a rotated key
+   changes at every renewal and the integration cannot store it.
+2. Find the **Solar Manager ID (smId)** of your gateway in the Solar Manager app.
+3. In Gladys, open the integration, paste the key and the smId, save.
+4. In **Discovery**, add the devices you want.
 
-## Actions
+The key is kept by Gladys in its database, never shown again, sent only to
+Solar Manager (in the `x-api-key` header, over HTTPS). It is never written in
+the logs, the status nor the `/data` volume of the integration.
 
-- **Test the weather provider** — performs a live request to Open-Meteo and
-  shows the current temperature and humidity under the button.
-- **Identify a device** — pick one of your devices in the list and it will
-  signal itself (the demo light "blinks" in the logs).
+## How it reads
 
-## Scenes
+- **Live values** every minute (setting from 60 to 3,600 s): powers and battery
+  charge. A value is published only when its date (given by Solar Manager) is new
+  and less than 2 hours old; a gateway offline shows in the status, and its old
+  values are not published again.
+- **Energy** every 15 minutes: the API has no lifetime counter, so the
+  integration adds up the energy of the 5-minute statistics, each period once,
+  once it ended 10 minutes ago. What it counted is saved in `/data` before it is
+  shown, so a restart counts nothing twice. In doubt it counts less, never more:
+  a period above your maximum power, below zero or unreadable is not counted;
+  after an outage of more than 2 days, the older periods are lost.
+- The **two indexes** (solar production, energy bought) are checked again before
+  Gladys counts them: a drop or a jump is held back, shown in the status, and
+  taken only when you click **Accept the held indexes**.
+- **One request at a time.** No quota is published by Solar Manager: at the
+  default pace the integration sends about 1,540 requests a day, and stops at
+  2,000 until the next day (UTC).
 
-The integration adds its own cards to the scene editor (Gladys 5.1 or
-later), under the **Integrations** category:
+## Errors and pauses
 
-- **Motion detected** (trigger) — starts the scene when a demo motion sensor
-  sees something move. Optionally pick the sensor and what moved (person,
-  animal); left empty, any detection matches. The following actions can
-  read what moved with `{{triggerEvent.data.target}}`.
-- **Identify a device** (action) — makes the chosen device signal itself.
-  It returns whether the device could signal itself, so the following
-  actions can depend on it.
+| Case                                   | What the integration does                                                                                                                                   |
+| -------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| HTTP 401 on the live values            | Key refused: nothing more is sent with it until you save another key or click **Test Solar Manager** (one try per click, 30 s apart). Kept across restarts. |
+| HTTP 403, or 401/403 on the statistics | Not a refused key: tried again later (the statistics every 30 then 60 minutes).                                                                             |
+| HTTP 429                               | Pause for the `Retry-After` time (1 minute to 6 hours, 15 minutes without it), every path, kept across restarts.                                            |
+| HTTP 5xx                               | Pause of 5, 15, 30, then 60 minutes, kept across restarts.                                                                                                  |
+| Network error, timeout, bad answer     | Tried again after twice the interval, then doubling, up to 30 minutes.                                                                                      |
+| `/data` unreadable                     | Nothing is sent; read again every 10 seconds.                                                                                                               |
 
-## Dashboard
+The **Test Solar Manager** button shows the last result and the next read. It
+reads only once the interval has passed since the last read (never during a
+pause), or once per click after a refused key.
 
-Add the **Demo status** widget to a dashboard: it shows the live
-temperature of the weather station and the power of the office plug, the
-connection the plug currently uses (orange when degraded) and the observed
-location. Its **Identify the light** button makes the demo light signal
-itself.
+## Limits
 
-## Troubleshooting
-
-The integration logs everything it does: check the integration logs from the
-Gladys UI (or `docker logs` on the host) with `LOG_LEVEL=debug` for the full
-detail.
+- One gateway per integration. Per-device data (heat pump, car charger, smart
+  plugs) and the control endpoints are not read in this version.
+- Answers are bounded (1 MB, 15 s).
+- Countries: Switzerland (Solar Manager is also sold in Germany and Austria; it
+  should work there too, untested).

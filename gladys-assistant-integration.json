@@ -1,177 +1,120 @@
 {
   "manifest_version": 1,
   "type": "device",
-  "name": "Demo Devices Template",
+  "name": "Solar Manager",
   "description": {
-    "en": "Starter template showing sensors, a switch, a dimmable light and a smart plug.",
-    "fr": "Template de démarrage : capteurs, interrupteur, lampe variable et prise connectée."
+    "en": "Unofficial: Solar Manager via its cloud API, read only: solar, consumption, grid, battery.",
+    "fr": "Non officiel : Solar Manager par son API cloud, lecture seule : solaire, conso, réseau, batterie."
   },
-  "version": "1.0.0",
-  "docker_image": "ghcr.io/gladysassistant/integration-template-js:1.0.0",
-  "gladys_version": ">=5.1.0",
-  "cover_image": "https://raw.githubusercontent.com/GladysAssistant/integration-template-js/master/cover.png",
-  "categories": ["lighting", "security", "environment"],
-  "transports": ["local", "cloud"],
+  "version": "0.1.0",
+  "docker_image": "ghcr.io/lm1lc3n7/gladys-solar-manager:0.1.0",
+  "gladys_version": ">=5.3.0",
+  "cover_image": "https://raw.githubusercontent.com/LM1LC3N7/gladys-solar-manager/main/cover.png",
+  "categories": ["energy"],
+  "countries": ["CH"],
+  "transports": ["cloud"],
   "config_schema": [
     {
       "key": "intro",
       "type": "section",
-      "label": { "en": "Getting started", "fr": "Pour commencer" },
+      "label": { "en": "Solar Manager in Gladys", "fr": "Solar Manager dans Gladys" },
       "description": {
-        "en": "The demo weather station reads real data from the free Open-Meteo API: pick the coordinates to observe. No account, no API key.",
-        "fr": "La station météo de démonstration lit de vraies données via l'API gratuite Open-Meteo : choisissez les coordonnées à observer. Pas de compte, pas de clé d'API."
+        "en": "Unofficial connector, not affiliated with Solar Manager. It reads your Solar Manager gateway through the official cloud API (v3), read only: solar power and production, home consumption, energy bought from and fed into the grid, battery charge and power. It never controls anything. The solar production and the energy bought are energy indexes, built from the 5-minute statistics and checked before Gladys counts them. Never tested yet with a real account.",
+        "fr": "Connecteur non officiel, sans lien avec Solar Manager. Il lit votre passerelle Solar Manager par l'API cloud officielle (v3), en lecture seule : puissance et production solaires, consommation de la maison, énergie achetée au réseau et injectée, charge et puissance de la batterie. Il ne pilote jamais rien. La production solaire et l'énergie achetée sont des index d'énergie, construits à partir des statistiques par 5 minutes et vérifiés avant que Gladys les compte. Jamais testé encore avec un vrai compte."
       },
       "links": [
         {
-          "url": "https://open-meteo.com/en/docs",
-          "label": { "en": "Open-Meteo documentation", "fr": "Documentation Open-Meteo" }
+          "url": "https://cloud.solar-manager.ch/swagger.html",
+          "label": {
+            "en": "Solar Manager API documentation",
+            "fr": "Documentation de l'API Solar Manager"
+          }
         }
       ]
     },
     {
-      "key": "latitude",
-      "type": "number",
-      "label": { "en": "Latitude", "fr": "Latitude" },
-      "description": {
-        "en": "Latitude used for the demo weather sensor.",
-        "fr": "Latitude utilisée par le capteur météo de démonstration."
-      },
-      "placeholder": { "en": "e.g. 48.8566", "fr": "ex. 48.8566" },
+      "key": "api_key",
+      "type": "secret",
       "required": true,
-      "default": 48.8566,
-      "min": -90,
-      "max": 90
+      "label": { "en": "API key", "fr": "Clé d'API" },
+      "description": {
+        "en": "The API key of your Solar Manager account (Solar Manager web app, account settings). Kept by Gladys in its database, never shown again, sent only to Solar Manager. Leave the key rotation of Solar Manager off: the integration cannot store a rotated key.",
+        "fr": "La clé d'API de votre compte Solar Manager (application web Solar Manager, réglages du compte). Gardée par Gladys dans sa base, jamais réaffichée, envoyée seulement à Solar Manager. Laissez la rotation des clés de Solar Manager désactivée : l'intégration ne peut pas garder une clé renouvelée."
+      }
     },
     {
-      "key": "longitude",
-      "type": "number",
-      "label": { "en": "Longitude", "fr": "Longitude" },
-      "description": {
-        "en": "Longitude used for the demo weather sensor.",
-        "fr": "Longitude utilisée par le capteur météo de démonstration."
-      },
-      "placeholder": { "en": "e.g. 2.3522", "fr": "ex. 2.3522" },
+      "key": "sm_id",
+      "type": "string",
       "required": true,
-      "default": 2.3522,
-      "min": -180,
-      "max": 180
-    },
-    {
-      "key": "unit",
-      "type": "select",
-      "label": { "en": "Temperature unit", "fr": "Unité de température" },
-      "required": false,
-      "default": "celsius",
-      "options": [
-        { "value": "celsius", "label": { "en": "Celsius", "fr": "Celsius" } },
-        { "value": "fahrenheit", "label": { "en": "Fahrenheit", "fr": "Fahrenheit" } }
-      ]
-    },
-    {
-      "key": "poll_frequency",
-      "type": "number",
-      "label": { "en": "Refresh interval (s)", "fr": "Intervalle de rafraîchissement (s)" },
+      "label": { "en": "Solar Manager ID (smId)", "fr": "Identifiant Solar Manager (smId)" },
       "description": {
-        "en": "How often sensors are polled, in seconds (one minute minimum).",
-        "fr": "Fréquence d'interrogation des capteurs, en secondes (une minute minimum)."
+        "en": "The ID of your gateway, shown in the Solar Manager app (3 to 24 letters, digits, - or _).",
+        "fr": "L'identifiant de votre passerelle, affiché dans l'application Solar Manager (3 à 24 lettres, chiffres, - ou _)."
       },
+      "placeholder": { "en": "e.g. 00081A2B3C4D", "fr": "ex. 00081A2B3C4D" }
+    },
+    {
+      "key": "poll_seconds",
+      "type": "number",
       "required": false,
-      "default": 300,
+      "default": 60,
       "min": 60,
-      "max": 3600
+      "max": 3600,
+      "label": {
+        "en": "Live refresh interval (seconds)",
+        "fr": "Intervalle de relecture en direct (secondes)"
+      },
+      "description": {
+        "en": "How often the live values are read (one request). The energy statistics are read every 15 minutes. At most 2,000 requests a day.",
+        "fr": "Fréquence de lecture des valeurs en direct (une requête). Les statistiques d'énergie sont lues toutes les 15 minutes. 2 000 requêtes par jour au plus."
+      }
+    },
+    {
+      "key": "max_power_kw",
+      "type": "number",
+      "required": false,
+      "default": 36,
+      "min": 1,
+      "max": 1000,
+      "label": {
+        "en": "Maximum power of the installation (kW)",
+        "fr": "Puissance maximale de l'installation (kW)"
+      },
+      "description": {
+        "en": "The most the panels may produce or the home draw from the grid. Energy above it is not counted; an index that rises faster, or drops, is held back until you accept it.",
+        "fr": "Le plus que les panneaux peuvent produire ou la maison tirer du réseau. L'énergie au-delà n'est pas comptée ; un index qui monte plus vite, ou qui baisse, est retenu jusqu'à ce que vous l'acceptiez."
+      }
+    },
+    {
+      "key": "language",
+      "type": "select",
+      "required": false,
+      "default": "fr",
+      "label": { "en": "Language of the names", "fr": "Langue des noms" },
+      "options": [
+        { "value": "fr", "label": { "en": "French", "fr": "Français" } },
+        { "value": "en", "label": { "en": "English", "fr": "Anglais" } }
+      ]
     }
   ],
   "actions": [
     {
-      "key": "test_weather",
-      "label": { "en": "Test the weather provider", "fr": "Tester le fournisseur météo" },
-      "timeout_seconds": 30
+      "key": "test_connection",
+      "timeout_seconds": 60,
+      "label": { "en": "Test Solar Manager", "fr": "Tester Solar Manager" },
+      "description": {
+        "en": "Shows the last result and the next read; reads only once the interval has passed (never during a pause), or once per click after a refused key.",
+        "fr": "Affiche le dernier résultat et la prochaine lecture ; ne lit que si l'intervalle est passé (jamais pendant une pause), ou une fois par clic après une clé refusée."
+      }
     },
     {
-      "key": "identify",
-      "label": { "en": "Identify a device", "fr": "Identifier un appareil" },
-      "fields": [
-        {
-          "key": "device",
-          "type": "select",
-          "source": "devices",
-          "label": { "en": "Device", "fr": "Appareil" },
-          "required": true
-        }
-      ]
-    }
-  ],
-  "scene_triggers": [
-    {
-      "key": "motion_detected",
-      "label": { "en": "Motion detected", "fr": "Mouvement détecté" },
-      "description": {
-        "en": "A demo motion sensor saw a person or an animal move.",
-        "fr": "Un détecteur de démonstration a vu bouger une personne ou un animal."
-      },
-      "fields": [
-        {
-          "key": "device",
-          "type": "select",
-          "source": "devices",
-          "label": { "en": "Sensor", "fr": "Détecteur" }
-        },
-        {
-          "key": "target",
-          "type": "multi_select",
-          "label": { "en": "What moved", "fr": "Ce qui a bougé" },
-          "options": [
-            { "value": "person", "label": { "en": "Person", "fr": "Personne" } },
-            { "value": "animal", "label": { "en": "Animal", "fr": "Animal" } }
-          ]
-        }
-      ],
-      "variables": [
-        {
-          "key": "target",
-          "type": "string",
-          "label": { "en": "What moved", "fr": "Ce qui a bougé" }
-        }
-      ]
-    }
-  ],
-  "scene_actions": [
-    {
-      "key": "identify_device",
-      "label": { "en": "Identify a device", "fr": "Identifier un appareil" },
-      "description": {
-        "en": "Make a device signal itself (the demo light blinks).",
-        "fr": "Fait se signaler un appareil (la lampe de démonstration clignote)."
-      },
+      "key": "accept_index",
       "timeout_seconds": 15,
-      "fields": [
-        {
-          "key": "device",
-          "type": "select",
-          "source": "devices",
-          "label": { "en": "Device", "fr": "Appareil" },
-          "required": true
-        }
-      ],
-      "outputs": [
-        {
-          "key": "signalled",
-          "type": "boolean",
-          "label": { "en": "Device signalled", "fr": "Appareil signalé" }
-        }
-      ]
-    }
-  ],
-  "widgets": [
-    {
-      "key": "demo_status",
-      "label": { "en": "Demo status", "fr": "État de la démo" },
+      "label": { "en": "Accept the held indexes", "fr": "Accepter les index retenus" },
       "description": {
-        "en": "Live temperature and plug power, plug connection and observed location.",
-        "fr": "Température et puissance en direct, connexion de la prise, position observée."
-      },
-      "icon": "activity",
-      "action_timeout_seconds": 15
+        "en": "Only when the status shows an index held back (a jump or a drop) that is right: it is taken at the next statistics read, once.",
+        "fr": "Seulement quand le statut affiche un index retenu (un saut ou une baisse) qui est juste : il est pris à la prochaine lecture des statistiques, une fois."
+      }
     }
   ]
 }

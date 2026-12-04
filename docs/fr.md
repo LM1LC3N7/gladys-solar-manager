@@ -1,67 +1,92 @@
-# Template de démonstration
+# Solar Manager pour Gladys Assistant
 
-Ceci est la documentation utilisateur de l'intégration. Gladys ré-héberge ce
-fichier et affiche un lien **Documentation** permanent vers lui dans l'écran
-de configuration (dans la langue de l'utilisateur, avec l'anglais en repli) —
-c'est au moment de configurer que l'utilisateur en a le plus besoin. Gardez
-les courtes indications d'accueil dans les blocs `section` du `config_schema`
-du manifest ; mettez ici le pas-à-pas détaillé (captures d'écran, dépannage…).
+Cette intégration lit votre gestionnaire d'énergie **Solar Manager** (Suisse) par
+l'**API cloud officielle de Solar Manager (v3)**, en **lecture seule** : rien
+n'est jamais piloté (ni pompe à chaleur, ni borne, ni batterie, ni onduleur).
+
+> Connecteur non officiel, **sans lien avec Solar Manager**. **Jamais testé avec
+> un vrai compte et jamais testé avec un vrai appareil** (passerelle) : il suit la
+> spécification officielle de l'API (Swagger « Solar Manager External API »
+> 1.100.0) et n'a été testé que sur des réponses fabriquées. Les retours sont
+> bienvenus sur le forum Gladys. Solar Manager est une marque de son
+> propriétaire.
 
 ## Ce que vous obtenez
 
-Six appareils de démonstration apparaissent après l'installation : une
-station météo (vraies données Open-Meteo), un interrupteur, une lampe
-variable, une prise connectée avec mesure de puissance, un détecteur de
-mouvement et une caméra.
+| Appareil                      | Fonction                    | Unité / type                   |
+| ----------------------------- | --------------------------- | ------------------------------ |
+| **Solar Manager** (toujours)  | Puissance solaire           | W, production                  |
+|                               | Production solaire (index)  | kWh, **index de production**   |
+|                               | Production solaire (30 min) | kWh, rempli par Gladys         |
+|                               | Consommation maison (W)     | capteur simple                 |
+|                               | Consommation maison (kWh)   | capteur simple (total)         |
+| **Solar Manager – réseau**    | Achetée au réseau (index)   | kWh, **index de consommation** |
+| (quand l'API le donne)        | Soutirage réseau (W)        | capteur simple                 |
+|                               | Injection réseau (W)        | capteur simple                 |
+|                               | Injectée au réseau (kWh)    | capteur simple (total)         |
+| **Solar Manager – batterie**  | Charge de la batterie       | %                              |
+| (quand l'API donne sa charge) | Charge batterie (W)         | capteur simple                 |
+|                               | Décharge batterie (W)       | capteur simple                 |
 
-## Configuration
+Le réseau est un appareil à part : si votre compteur alimente déjà Gladys (autre
+intégration), n'ajoutez pas cet appareil, sinon l'énergie achetée serait comptée
+deux fois.
 
-1. Ouvrez l'onglet **Configuration** de l'intégration.
-2. Renseignez la **latitude** et la **longitude** que la station météo de
-   démonstration doit observer (Paris par défaut), et choisissez votre unité
-   de température. L'**intervalle de rafraîchissement** règle la fréquence
-   de lecture de la station météo et de la puissance de la prise : toutes
-   les 5 minutes par défaut, toutes les minutes au plus.
-3. Enregistrez : les appareils apparaissent dans l'onglet **Découverte**,
-   prêts à être ajoutés.
+## Mise en place
 
-Le réglage **Préférer la connexion locale** pilote la prise de
-démonstration : elle affiche en badge le canal réellement utilisé (local ou
-cloud), avec un point orange quand elle fonctionne en mode dégradé (local
-refusé, bascule cloud).
+1. Dans votre compte Solar Manager, créez une **clé d'API** (le menu exact n'a
+   pas été vérifié avec un vrai compte : cherchez dans les réglages du compte ou
+   développeur de l'application web Solar Manager). Laissez la **rotation des
+   clés désactivée** : une clé renouvelée change à chaque renouvellement et
+   l'intégration ne peut pas la garder.
+2. Relevez l'**identifiant Solar Manager (smId)** de votre passerelle dans
+   l'application Solar Manager.
+3. Dans Gladys, ouvrez l'intégration, collez la clé et le smId, enregistrez.
+4. Dans **Découverte**, ajoutez les appareils voulus.
 
-## Actions
+La clé est gardée par Gladys dans sa base, jamais réaffichée, envoyée seulement à
+Solar Manager (dans l'en-tête `x-api-key`, en HTTPS). Elle n'est jamais écrite
+dans les journaux, le statut ni le volume `/data` de l'intégration.
 
-- **Tester le fournisseur météo** — effectue une requête en direct vers
-  Open-Meteo et affiche la température et l'humidité actuelles sous le
-  bouton.
-- **Identifier un appareil** — choisissez un de vos appareils dans la liste
-  et il se signale (la lampe de démonstration « clignote » dans les logs).
+## Comment elle lit
 
-## Scènes
+- **Valeurs en direct** chaque minute (réglage de 60 à 3 600 s) : puissances et
+  charge de la batterie. Une valeur n'est publiée que si sa date (donnée par Solar
+  Manager) est nouvelle et a moins de 2 heures ; une passerelle hors ligne se voit
+  dans le statut, et ses anciennes valeurs ne sont pas republiées.
+- **Énergie** toutes les 15 minutes : l'API n'a pas de compteur à vie, l'intégration
+  additionne donc l'énergie des statistiques par 5 minutes, chaque période une
+  fois, une fois terminée depuis 10 minutes. Ce qu'elle a compté est enregistré
+  dans `/data` avant d'être affiché : un redémarrage ne compte rien deux fois.
+  Dans le doute elle compte moins, jamais plus : une période au-dessus de votre
+  puissance maximale, négative ou illisible n'est pas comptée ; après une panne de
+  plus de 2 jours, les périodes plus anciennes sont perdues.
+- Les **deux index** (production solaire, énergie achetée) sont vérifiés encore
+  avant que Gladys les compte : une baisse ou un saut est retenu, affiché dans le
+  statut, et pris seulement quand vous cliquez sur **Accepter les index retenus**.
+- **Une requête à la fois.** Solar Manager ne publie pas de quota : au rythme par
+  défaut l'intégration envoie environ 1 540 requêtes par jour, et s'arrête à 2 000
+  jusqu'au lendemain (UTC).
 
-L'intégration ajoute ses propres cartes à l'éditeur de scènes (Gladys 5.1
-ou plus récent), dans la catégorie **Intégrations** :
+## Erreurs et pauses
 
-- **Mouvement détecté** (déclencheur) — lance la scène quand un détecteur
-  de démonstration voit bouger quelque chose. Choisissez éventuellement le
-  détecteur et ce qui a bougé (personne, animal) ; laissés vides, toute
-  détection correspond. Les actions suivantes peuvent lire ce qui a bougé
-  avec `{{triggerEvent.data.target}}`.
-- **Identifier un appareil** (action) — fait se signaler l'appareil choisi.
-  Elle indique si l'appareil a pu se signaler, pour que les actions
-  suivantes puissent en dépendre.
+| Cas                                             | Ce que fait l'intégration                                                                                                                                                                                   |
+| ----------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| HTTP 401 sur les valeurs en direct              | Clé refusée : plus rien n'est envoyé avec elle tant que vous n'enregistrez pas une autre clé ou ne cliquez pas sur **Tester Solar Manager** (un essai par clic, à 30 s d'intervalle). Gardé au redémarrage. |
+| HTTP 403, ou 401/403 sur les statistiques       | Pas une clé refusée : nouvel essai plus tard (les statistiques toutes les 30 puis 60 minutes).                                                                                                              |
+| HTTP 429                                        | Pause de la durée `Retry-After` (1 minute à 6 heures, 15 minutes sans elle), sur tous les chemins, gardée au redémarrage.                                                                                   |
+| HTTP 5xx                                        | Pause de 5, 15, 30, puis 60 minutes, gardée au redémarrage.                                                                                                                                                 |
+| Erreur réseau, délai dépassé, réponse illisible | Nouvel essai après deux fois l'intervalle, puis le double, jusqu'à 30 minutes.                                                                                                                              |
+| `/data` illisible                               | Rien n'est envoyé ; relu toutes les 10 secondes.                                                                                                                                                            |
 
-## Tableau de bord
+Le bouton **Tester Solar Manager** affiche le dernier résultat et la prochaine
+lecture. Il ne lit que si l'intervalle est passé depuis la dernière lecture (jamais
+pendant une pause), ou une fois par clic après une clé refusée.
 
-Ajoutez le widget **État de la démo** à un tableau de bord : il affiche en
-direct la température de la station météo et la puissance de la prise du
-bureau, la connexion utilisée par la prise (en orange si dégradée) et la
-position observée. Son bouton **Identifier la lampe** fait se signaler la
-lampe de démonstration.
+## Limites
 
-## Dépannage
-
-L'intégration journalise tout ce qu'elle fait : consultez les logs de
-l'intégration depuis l'interface Gladys (ou `docker logs` sur l'hôte) avec
-`LOG_LEVEL=debug` pour le détail complet.
+- Une passerelle par intégration. Les données par appareil (pompe à chaleur, borne,
+  prises) et les points de pilotage ne sont pas lus dans cette version.
+- Réponses bornées (1 Mo, 15 s).
+- Pays : Suisse (Solar Manager se vend aussi en Allemagne et en Autriche ; cela
+  devrait y marcher aussi, sans essai).

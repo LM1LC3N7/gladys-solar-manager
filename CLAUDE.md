@@ -5,43 +5,39 @@ contributors.
 
 ## What this is
 
-A Gladys Assistant **external integration**: a Node.js service (Node 22+, ESM,
-no build step) that runs in its own sandboxed Docker container and talks to
-Gladys through
-[`@gladysassistant/integration-sdk`](https://github.com/GladysAssistant/integration-sdk-js),
-its only runtime dependency. It started from the official JavaScript template.
+A Gladys Assistant **external integration** for the **Solar Manager** energy
+manager (Switzerland), read only, through the official v3 cloud API (Swagger
+"Solar Manager External API" 1.100.0, `x-api-key` header). Node.js 22+, ESM, no
+build step, its own sandboxed Docker container;
+[`@gladysassistant/integration-sdk`](https://github.com/GladysAssistant/integration-sdk-js)
+is its only runtime dependency. Neighbour module: gladys-sungrow.
 
 ## Commands
 
 ```bash
 npm install
-npm test                                  # node --test, the built-in runner
-node --test test/devices.test.js          # one file
-node --test --test-name-pattern "plug"    # tests whose name matches
-npm run lint                              # ESLint
-npm run format:check                      # Prettier, as the CI runs it
-npm run format                            # Prettier, fix in place
-npx github:GladysAssistant/integration-store .   # store admission checks
+gi test        # node --test, on this VM (RAM-capped)
+gi ci          # the whole CI locally: Prettier, ESLint, Node 22 and 24, Docker, store validator
+node scripts/cover.mjs cover.png    # regenerates the cover (800x534)
+heavy memcap node scripts/mutants.mjs   # mutation check of the guards (one at a time)
 ```
-
-The CI (`.github/workflows/ci.yml`) runs `format:check`, `lint` and `test` on
-Node 22 and 24, and builds the Docker image: run the three commands before
-pushing.
 
 ## Architecture
 
 ```
-index.js                          SDK wiring only: handlers registered before connect()
-src/devices/index.js              registry of the device blueprints + dispatch helpers
-src/devices/<type>.js             one device type per file (buildDevice, onPoll, onSetValue...)
-src/scenes.js                     scene action handlers (manifest `scene_actions`)
-src/widgets.js                    dashboard widget handlers (manifest `widgets`)
-src/config.js                     DEFAULT_CONFIG (mirrors the manifest defaults) + normalization
-src/weather.js                    example driver (Open-Meteo)
-gladys-assistant-integration.json manifest: name, config_schema, actions, image...
-docs/en.md, docs/fr.md            user documentation, re-hosted by Gladys (mandatory)
-test/                             node --test, against the SDK's fake Gladys (integration-sdk/testing)
-.github/scripts/release.mjs       release helpers (manifest bump, changelog), tested in test/
+index.js              SDK wiring only (src/handlers.js registers before connect())
+src/app.js            the cycle: live read, statistics, pauses, refused key, status, devices
+src/api.js            the two v3 GET paths (stream, range), headers, server time (Date)
+src/http.js           HTTPS transport bounded in size and time, abortable; error classes
+src/model.js          answers -> values (strict numbers, source time)
+src/energy.js         lifetime counters from the 5-minute buckets (cursor, never twice)
+src/guard.js          index guard of gladys-p1-monitor (as is)
+src/devices.js        site / grid / battery devices, features, UUID v5 of the 30-min feature
+src/store.js          /data (FileStore: missing = empty, unreadable = NOT empty) + repair
+src/publisher.js      states to Gladys within 250 a minute
+src/i18n.js           texts (en, fr), names of 30 characters at most
+test/                 node --test, fake Gladys of the SDK, fake cloud, virtual and real clocks
+scripts/              cover generator, mutants (list in scripts/mutants.json)
 ```
 
 ## Rules
@@ -58,14 +54,20 @@ test/                             node --test, against the SDK's fake Gladys (in
   one, `0`/`0` for a feature without a range (text, image...). A missing one
   can pass the publication on a core that does not check it, then fail when
   the user clicks "Add" (HTTP 422 `t_device_feature.min cannot be null`). The
-  SDK's fake Gladys refuses it on publication, and `test/devices.test.js`
+  SDK's fake Gladys refuses it on publication, and `test/manifest.test.js`
   checks them.
 - **The container rootfs is read-only.** Write only under `/data`, the one
   writable volume. Never log tokens, passwords or API keys.
-- **Versions belong to the Release workflow** (Actions → Release). Never edit
-  `version` in `package.json` or in the manifest, nor the `docker_image` tag,
-  by hand — except on the README's hand-pushed tag path, which bumps all three
-  together before tagging. `test/manifest.test.js` checks they agree.
+- **Versions belong to the Release workflow** (Actions → Release). Never write
+  a version in `src/` or in a test: the code reads `package.json` (User-Agent),
+  the tests compare the files with each other. 0.1.0 was set by hand.
+- **The API key** stays in memory: never in a log, a status, an error, `/data`.
+  A refused key leaves two 8-bit prints of a salted HMAC in `/data`.
+- **Energy**: a counter is saved to `/data` before it is published (a restart
+  never counts a bucket twice); in doubt, count less. The two Gladys indexes go
+  through `src/guard.js`.
+- **Clocks**: `monotonic` paces reads and pauses; the wall clock only dates
+  `/data`; the guard gets the source time of the buckets.
 - **Changelog.** Every user-visible change adds a line under `## [Unreleased]`
   in `CHANGELOG.md` (`### Added`, `Changed`, `Fixed`, `Removed`, `Security`).
   Never write a version heading: the Release workflow moves the section, and it

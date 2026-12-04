@@ -1,0 +1,140 @@
+[
+  {
+    "name": "a 401 of the statistics taken as a refused key",
+    "file": "src/http.js",
+    "from": "if (status === 401 && primary) {",
+    "to": "if (status === 401) {"
+  },
+  {
+    "name": "a 403 taken as a refused key",
+    "file": "src/http.js",
+    "from": "if (status === 401 || status === 403) {",
+    "to": "if (status === 403) { return new SolarError('refused', 'x', { status }); } if (status === 401) {"
+  },
+  {
+    "name": "buckets not yet settled counted",
+    "file": "src/energy.js",
+    "from": "(b) => b.t + stepMs <= serverNow - settleMs &&",
+    "to": "(b) => b.t <= serverNow &&"
+  },
+  {
+    "name": "a bucket counted twice",
+    "file": "src/energy.js",
+    "from": "(next.cursor === null || b.t > next.cursor)",
+    "to": "(next.cursor === null || b.t >= next.cursor)"
+  },
+  {
+    "name": "an out of bounds bucket counted",
+    "file": "src/energy.js",
+    "from": "if (value < 0 || value > top) {",
+    "to": "if (value < 0) {"
+  },
+  {
+    "name": "a negative bucket counted",
+    "file": "src/energy.js",
+    "from": "if (value < 0 || value > top) {",
+    "to": "if (value > top) {"
+  },
+  {
+    "name": "the first answer counted",
+    "file": "src/energy.js",
+    "from": "    next.cursor = ready.at(-1).t;\n",
+    "to": ""
+  },
+  {
+    "name": "counters published although the save failed",
+    "file": "src/app.js",
+    "from": "    if (!(await this.save())) {",
+    "to": "    if (!(await this.save()) && false) {"
+  },
+  {
+    "name": "the same source time published again",
+    "file": "src/app.js",
+    "from": "    if (this.memory.live[smId]?.t === t) {",
+    "to": "    if (false) {"
+  },
+  {
+    "name": "stale values published",
+    "file": "src/app.js",
+    "from": "    if (this.liveAge > TIMINGS.staleAfter) {",
+    "to": "    if (false) {"
+  },
+  {
+    "name": "a refused key retried",
+    "file": "src/app.js",
+    "from": "    if (!force && this.isRefused(this.config.apiKey)) return;",
+    "to": ""
+  },
+  {
+    "name": "a new key not tried when the prints coincide",
+    "file": "src/app.js",
+    "from": "    if (this.refusedKey !== undefined) return key === this.refusedKey;\n",
+    "to": ""
+  },
+  {
+    "name": "the pause not applied",
+    "file": "src/app.js",
+    "from": "    if (this.pauseLeft(mono) > 0) return;\n",
+    "to": ""
+  },
+  {
+    "name": "the pause not kept in /data",
+    "file": "src/app.js",
+    "from": "      this.pause = { kind: pause.kind, due: mono + left };",
+    "to": "      this.pause = undefined;"
+  },
+  {
+    "name": "a read sooner than the interval after a restart",
+    "file": "src/app.js",
+    "from": "      this.lastReadAt = mono - (now - this.memory.lastAttemptAt);",
+    "to": "      this.lastReadAt = undefined;"
+  },
+  {
+    "name": "reads sent while /data is unreadable",
+    "file": "src/app.js",
+    "from": "    if (!this.loaded || this.config.problem) return;",
+    "to": "    if (this.config.problem) return;"
+  },
+  {
+    "name": "the backoff not doubled",
+    "file": "src/app.js",
+    "from": "      const wait = Math.min(this.config.pollMs * 2 ** Math.min(this.failures, 10), limit);",
+    "to": "      const wait = this.config.pollMs;"
+  },
+  {
+    "name": "the statistics not spaced after a 401/403",
+    "file": "src/app.js",
+    "from": "        this.rangeStep = Math.min(",
+    "to": "        this.rangeStep = TIMINGS.rangeEvery; Math.min("
+  },
+  {
+    "name": "the daily budget not enforced",
+    "file": "src/app.js",
+    "from": "    if (this.memory.requests.count >= LIMITS.dailyRequests) {",
+    "to": "    if (false) {"
+  },
+  {
+    "name": "getConfig not retried",
+    "file": "src/app.js",
+    "from": "      this.configTimer = this.timers.setTimeout(() => {",
+    "to": "      this.configTimer = (() => {"
+  },
+  {
+    "name": "an answer too large read in full",
+    "file": "src/http.js",
+    "from": "          if (size > maxBytes) {",
+    "to": "          if (false) {"
+  },
+  {
+    "name": "a text published as a measure",
+    "file": "src/model.js",
+    "from": "  return typeof value === 'number' && Number.isFinite(value) && value >= min && value <= max",
+    "to": "  return Number.isFinite(Number(value)) && Number(value) >= min && Number(value) <= max && value !== null"
+  },
+  {
+    "name": "two loads of /data at once",
+    "file": "src/app.js",
+    "from": "    if (this.loaded || this.loading) return this.loading;",
+    "to": "    if (this.loaded) return this.loading;"
+  }
+]
