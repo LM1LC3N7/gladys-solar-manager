@@ -13,6 +13,10 @@ to date at the end of every milestone.
       Gladys indexes; pauses (429, 5xx, daily budget) and refused key kept in
       `/data`; Test and Accept buttons; docs en/fr; cover. Tested against
       answers made after the Swagger spec only (Node 22 and 24).
+- [x] **Review r1 corrections** (2026-12-04): cursor in source time, open
+      window of 2 h for missing or late buckets, one bucket size, older live
+      dates and stale republication refused, final `stop()`, backoff doubling,
+      6-hour statistics window, budget test, `/data` size checked first.
 - [ ] **Milestone 2 — real account**: run against a real account and gateway
       (see below), turn the answers (anonymized) into fixtures, fix what
       differs.
@@ -30,11 +34,15 @@ to date at the end of every milestone.
   endpoint answers `401 {"statusCode":401,"error":"Unauthorized",...}` without a
   key (2026-12-04): the API is live.
 - **`x-api-key` header on every request**, not the Bearer exchange of
-  `/v3/auth/refresh`: with key rotation on, every refresh returns a new refresh
-  token and voids the old one, which would have to be kept in `/data` (a secret
-  in `/data`: refused by the rules) or written back to the configuration (not
-  possible). The docs ask to leave rotation off. To check on a real account
-  whether a key with rotation on still works in `x-api-key`.
+  `/v3/auth/refresh`: key rotation is not handled in v1. Writing a renewed key
+  back is possible (`setConfig` of the SDK, keys outside `config_schema`), but
+  with rotation on every refresh voids the previous token at once: a refresh
+  whose `setConfig` fails (Gladys unreachable, restart in between) would lose
+  the key for good. The docs and the manifest ask to leave rotation off; the
+  "key refused" status says that a key with rotation on expires after 30 days.
+  Rotation through `/v3/auth/refresh` + `setConfig` (written before the old
+  token is dropped) is a later milestone. To check on a real account whether a
+  key with rotation on still works in `x-api-key`.
 - **smId required in the configuration**: `/v1/users` (to list gateways) is
   meant for installers; not checked with a user key.
 - **Lifetime counters from the buckets**: the v3 API has no lifetime counter
@@ -45,11 +53,32 @@ to date at the end of every milestone.
   × 5 min + 50 Wh), negative or unreadable: not counted. Look-back 2 days.
   The first answer only places the cursor (nothing before is counted). A
   counter without a state starts from the value Gladys holds (re-install).
+- **Open window of 2 hours (review r1, I2/I3)**: the cursor is the END of the
+  last bucket closed for good; the buckets after it are read again at every
+  statistics read, with the Wh already counted by bucket and counter (`seen` in
+  `/data`): only growth is added, never a drop. A bucket missing, empty or
+  incomplete is waited for until 2 h after its end, then closed (logged).
+  Overcounting is irreparable (an index never drops, Gladys counts every rise),
+  undercounting is not: in doubt, less. Duplicate `t`: the smaller value; a
+  bucket off the 5-minute grid of the cursor: not counted; an answer whose
+  `interval` is not 300: nothing counted, tried at the next read. A cursor
+  that grew after a late fill is not undone: a bucket the cloud LOWERS after it
+  was counted keeps the higher value (10 min of settling first).
+- **Cursor in source time (review r1, I1)**: never capped by the local clock in
+  `/data` (a gateway without RTC restarts with an old time); the statistics
+  window is placed by the `Date` of the live answer just read; a cursor more
+  than 1 h ahead of it is placed again (nothing counted up to there, logged).
+- **Window of 6 h at most per statistics read** (review r1, m3): an outage is
+  caught up read after read (a day in about an hour); whether the API refuses
+  or cuts longer windows is not documented (to check on a real account).
 - **Guard dated with the source time** (end of the last bucket counted), not the
   wall clock: no local clock in its decision.
-- **Freshness**: live values published only when `t` changed and is less than
-  2 h old by the server's `Date` (more than 5 min ahead: unreadable). The last
-  `t` is in `/data` (no republication after a restart).
+- **Freshness**: live values published only when `t` is newer than the last one
+  seen and less than 2 h old by the server's `Date` (more than 5 min ahead:
+  unreadable). The last `t` is in `/data` (no republication after a restart).
+  `deviceCreated` / `DEVICE_UPDATED` republish the last values only while their
+  age (at the read, plus the monotonic time since) is under 2 h and no live
+  problem (stale, no date) was seen since.
 - **Refusal**: 401 on the live read only. 403 anywhere, 401 on the statistics:
   never a refused key ("non lu", statistics spaced 30 then 60 min). Refused key:
   two 8-bit HMAC prints (labels `a`, `b`, salt of 16 random bytes) in `/data`,
@@ -66,6 +95,9 @@ to date at the end of every milestone.
 - **`countries: ["CH"]`**, `gladys_version >= 5.3.0` (countries), category
   `energy`, no `keywords`.
 - `poll_frequency` not used (as gladys-sungrow): the app paces itself.
+- **`stop()` is final** (review r1, I5): a `closed` flag checked by `schedule`,
+  `tick`, `cycle`, the transport (last check before a request), `connected` /
+  `start` after `getConfig()`, and the /data retry timer.
 
 ## To check on a real account
 

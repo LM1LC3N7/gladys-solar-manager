@@ -38,8 +38,8 @@
       "required": true,
       "label": { "en": "API key", "fr": "Clé d'API" },
       "description": {
-        "en": "The API key of your Solar Manager account (Solar Manager web app, account settings). Kept by Gladys in its database, never shown again, sent only to Solar Manager. Leave the key rotation of Solar Manager off: the integration cannot store a rotated key.",
-        "fr": "La clé d'API de votre compte Solar Manager (application web Solar Manager, réglages du compte). Gardée par Gladys dans sa base, jamais réaffichée, envoyée seulement à Solar Manager. Laissez la rotation des clés de Solar Manager désactivée : l'intégration ne peut pas garder une clé renouvelée."
+        "en": "The API key of your Solar Manager account (Solar Manager web app, account settings). Kept by Gladys in its database, never shown again, sent only to Solar Manager. Leave the key rotation of Solar Manager off: key renewal is not handled in this version (a key with rotation expires after 30 days).",
+        "fr": "La clé d'API de votre compte Solar Manager (application web Solar Manager, réglages du compte). Gardée par Gladys dans sa base, jamais réaffichée, envoyée seulement à Solar Manager. Laissez la rotation des clés de Solar Manager désactivée : le renouvellement de la clé n'est pas géré dans cette version (une clé avec rotation expire au bout de 30 jours)."
       }
     },
     {

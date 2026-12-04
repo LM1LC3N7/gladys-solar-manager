@@ -14,12 +14,14 @@ import {
   API_KEY,
   BUCKET,
   CONFIG,
+  DAY,
   F,
   HOUR,
   MINUTE,
   OTHER_KEY,
   SECOND,
   SM_ID,
+  START,
   dev,
   everything,
   fakeCloud,
@@ -28,7 +30,7 @@ import {
   reply,
   setup,
 } from './helpers/app.js';
-import { testClock } from './helpers/clock.js';
+import { settle, testClock, waitFor } from './helpers/clock.js';
 
 const VERSION = JSON.parse(readFileSync(new URL('../package.json', import.meta.url))).version;
 const status = (gladys) => gladys.fake.connectionStatus;
@@ -113,19 +115,19 @@ test('energy: the first statistics place the cursor, the next ones count each bu
   await createAll();
   assert.equal(cloud.count('range'), 1);
   const cursor = store.data.sites[SM_ID].cursor;
-  assert.ok(cursor <= app.now() - 10 * MINUTE - BUCKET, 'only settled buckets');
+  assert.ok(cursor <= app.now() - 10 * MINUTE, 'only settled buckets (the cursor is their end)');
   assert.equal(gladys.fake.lastState(F('site', 'production_index')), undefined, 'nothing yet');
   await wait(15 * MINUTE);
   assert.equal(cloud.count('range'), 2);
-  const counted = (store.data.sites[SM_ID].cursor - cursor) / BUCKET;
+  const counted = (store.data.sites[SM_ID].at - cursor) / BUCKET;
   assert.ok(counted >= 3, `${counted} buckets`);
   assert.equal(gladys.fake.lastState(F('site', 'production_index')), (counted * 100) / 1000);
   assert.equal(gladys.fake.lastState(F('grid', 'import_index')), (counted * 10) / 1000);
   assert.equal(gladys.fake.lastState(F('grid', 'export_total')), (counted * 60) / 1000);
   assert.equal(gladys.fake.lastState(F('site', 'consumption_total')), (counted * 40) / 1000);
-  // The next statistics read asks from just after the cursor.
+  // The next statistics read asks from the cursor (the open window is read again).
   const second = cloud.requests.filter((r) => r.kind === 'range')[1];
-  assert.equal(Date.parse(second.query.from), cursor + BUCKET);
+  assert.equal(Date.parse(second.query.from), cursor);
   assert.equal(second.query.interval, '300');
 });
 
@@ -162,7 +164,7 @@ test('the counters are saved before publication: a failed save publishes nothing
   store.failSave = false;
   await wait(15 * MINUTE);
   assert.equal(cloud.count('range'), 3);
-  const counted = (store.data.sites[SM_ID].cursor - cursor) / BUCKET;
+  const counted = (store.data.sites[SM_ID].at - cursor) / BUCKET;
   assert.equal(store.data.sites[SM_ID].wh.production, counted * 100, 'each bucket once');
   assert.equal(gladys.fake.lastState(F('site', 'production_index')), (counted * 100) / 1000);
 });
@@ -186,7 +188,7 @@ test('a restart continues the counters, never sooner than the interval nor the 1
   await two.wait(15 * MINUTE);
   assert.equal(cloud.count('range'), 1);
   const range = cloud.requests.find((r) => r.kind === 'range');
-  assert.equal(Date.parse(range.query.from), cursor + BUCKET);
+  assert.equal(Date.parse(range.query.from), cursor);
   assert.ok(store.data.sites[SM_ID].wh.production > total);
 });
 
@@ -539,4 +541,233 @@ test('the last guards before a request: refused key, pause, /data unreadable (a 
   const three = await setup(t, { clock, store });
   await three.app.tick({ force: true });
   assert.equal(three.cloud.requests.length, 0, '/data unreadable: no request');
+});
+
+// --- Corrections of review r1 -------------------------------------------------------
+
+/** Every bucket counted once: the totals are 100 Wh per bucket from the placement to `at`. */
+const exact = (site, placed) => ((site.at - placed) / BUCKET) * 100;
+
+test('a restart with the local clock an hour behind counts no bucket twice (cursor in source time)', async (t) => {
+  const clock = testClock({ start: START });
+  const serverNow = clock.now;
+  const cloud = fakeCloud({ now: serverNow });
+  let offset = 0;
+  clock.now = () => serverNow() + offset;
+  const store = createMemoryStore();
+  const one = await setup(t, { clock, cloud, store });
+  await one.createAll();
+  const placed = store.data.sites[SM_ID].cursor;
+  await one.wait(45 * MINUTE);
+  const devices = one.gladys.fake.devices;
+  await one.app.stop();
+  // A gateway without RTC: it starts again with the time of its last write, an hour behind.
+  offset = -HOUR;
+  const two = await setup(t, { clock, cloud, store, devices });
+  assert.equal(store.data.sites[SM_ID].cursor, placed, 'never brought back to the local clock');
+  await two.wait(MINUTE);
+  offset = 0; // NTP is back
+  await two.wait(3 * HOUR);
+  const site = store.data.sites[SM_ID];
+  assert.ok(site.at > placed + 3 * HOUR);
+  assert.equal(site.wh.production, exact(site, placed), 'each bucket once');
+  assert.equal(two.gladys.fake.lastState(F('site', 'production_index')), site.wh.production / 1000);
+});
+
+test('statistics in another bucket size are not counted: 1,200 Wh for an hour, never 2,300', async (t) => {
+  const clock = testClock({ start: START });
+  const H = Date.UTC(2026, 5, 15, 8, 0, 0);
+  let n = 0;
+  const cloud = fakeCloud(clock, {
+    range: () => {
+      n += 1;
+      return n === 1
+        ? {
+            data: [{ t: new Date(H).toISOString(), pWh: 1200, cWh: 0, iWh: 0, eWh: 0 }],
+            interval: 3600,
+          }
+        : rangeOf(H, H + HOUR);
+    },
+  });
+  const wh = { production: 0, import: 0, export: 0, consumption: 0 };
+  const store = createMemoryStore({ sites: { [SM_ID]: { cursor: H, wh } } });
+  const { wait, logger } = await setup(t, { clock, cloud, store });
+  assert.equal(cloud.count('range'), 1);
+  assert.equal(store.data.sites[SM_ID].wh.production, 0, 'an hourly answer: nothing counted');
+  assert.ok(logger.lines.some((l) => /buckets of 3600 s/.test(l)));
+  await wait(15 * MINUTE + SECOND);
+  assert.equal(cloud.count('range'), 2);
+  assert.equal(store.data.sites[SM_ID].wh.production, 1200);
+});
+
+test('a live value older than the last one seen is never published', async (t) => {
+  const clock = testClock();
+  let back = 0;
+  let pw = 1000;
+  const cloud = fakeCloud(clock, { stream: ({ now }) => liveOf(now - back, { pW: pw }) });
+  const { gladys, createAll, wait } = await setup(t, { clock, cloud });
+  await createAll();
+  assert.equal(gladys.fake.lastState(F('site', 'pv_power')), 1000);
+  // 30 s older than the last date seen.
+  back = MINUTE + 30 * SECOND;
+  pw = 9999;
+  await wait(MINUTE);
+  assert.equal(cloud.count('stream'), 2);
+  assert.equal(gladys.fake.lastState(F('site', 'pv_power')), 1000);
+  back = 0;
+  pw = 1234;
+  await wait(MINUTE);
+  assert.equal(gladys.fake.lastState(F('site', 'pv_power')), 1234);
+});
+
+test('DEVICE_UPDATED and deviceCreated never republish a live value over 2 hours old', async (t) => {
+  const pushesOf = (app) => {
+    const pushes = [];
+    const push = app.publisher.push.bind(app.publisher);
+    app.publisher.push = (id, value) => {
+      pushes.push(id);
+      return push(id, value);
+    };
+    return pushes;
+  };
+  const site = (gladys) => gladys.fake.devices.find((d) => d.external_id === dev('site'));
+  // Unreachable for 3 hours (no new date at all).
+  const one = await setup(t, { clock: testClock() });
+  await one.createAll();
+  const pushes = pushesOf(one.app);
+  await one.gladys.fake.deviceUpdated(site(one.gladys));
+  assert.ok(pushes.includes(F('site', 'pv_power')), 'fresh: sent again at once');
+  one.cloud.routes.stream = () => {
+    throw Object.assign(new Error('boom'), { code: 'ECONNRESET' });
+  };
+  await one.wait(3 * HOUR);
+  pushes.length = 0;
+  await one.gladys.fake.deviceUpdated(site(one.gladys));
+  await one.gladys.fake.deviceCreated(site(one.gladys));
+  assert.ok(!pushes.includes(F('site', 'pv_power')), 'unreachable: nothing stale');
+  // A frozen gateway (the same date for 3 hours): stale, nothing either.
+  const clock = testClock();
+  const frozen = clock.now();
+  const cloud = fakeCloud(clock, { stream: () => liveOf(frozen, { pW: 4321 }) });
+  const two = await setup(t, { clock, cloud });
+  await two.createAll();
+  await two.wait(3 * HOUR);
+  const later = pushesOf(two.app);
+  await two.gladys.fake.deviceUpdated(site(two.gladys));
+  await two.gladys.fake.deviceCreated(site(two.gladys));
+  assert.ok(!later.includes(F('site', 'pv_power')), 'frozen: nothing stale');
+});
+
+test('stop during a read waiting for its save: no timer, no request after it', async (t) => {
+  const clock = testClock();
+  const store = createMemoryStore();
+  const { app, cloud } = await setup(t, { clock, store });
+  const save = store.save;
+  const held = [];
+  store.save = (data) => new Promise((resolve) => held.push(() => resolve(save(data))));
+  clock.idle = undefined;
+  await clock.advance(MINUTE);
+  assert.ok(app.running, 'a read waits for its save');
+  const requests = cloud.requests.length;
+  const stopping = app.stop();
+  await clock.advance(3 * SECOND);
+  await stopping;
+  store.save = save;
+  for (const release of held) release();
+  await settle(20);
+  assert.equal(clock.pending, 0, 'no timer set when the read ends');
+  await clock.advance(2 * HOUR);
+  await settle(20);
+  assert.equal(cloud.requests.length, requests, 'no request after stop');
+  assert.equal(clock.pending, 0, 'no timer left');
+});
+
+test('stop during getConfig: nothing starts, no timer, no request', async (t) => {
+  const clock = testClock();
+  const ctx = await setup(t, { clock, connect: false });
+  let calls = 0;
+  let release;
+  const real = ctx.gladys.getConfig.bind(ctx.gladys);
+  t.mock.method(ctx.gladys, 'getConfig', async () => {
+    calls += 1;
+    if (calls === 2) await new Promise((resolve) => (release = resolve));
+    return real();
+  });
+  const connecting = ctx.gladys.connect();
+  await waitFor(() => release, 'the getConfig() of the app');
+  await ctx.app.stop();
+  release();
+  await connecting;
+  await settle(20);
+  await clock.advance(2 * HOUR);
+  await settle(20);
+  assert.equal(ctx.cloud.requests.length, 0);
+  assert.equal(clock.pending, 0);
+});
+
+test('stop during the getConfig of a reconnection: nothing more sent to Gladys nor Solar Manager', async (t) => {
+  const clock = testClock();
+  const { app, gladys, cloud } = await setup(t, { clock });
+  let release;
+  t.mock.method(gladys, 'getConfig', async () => {
+    await new Promise((resolve) => (release = resolve));
+    return { ...CONFIG };
+  });
+  const reconnecting = app.connected();
+  await waitFor(() => release, 'the getConfig() of the reconnection');
+  await app.stop();
+  const statuses = gladys.fake.connectionStatuses.length;
+  const requests = cloud.requests.length;
+  release();
+  await reconnecting;
+  await settle(20);
+  await clock.advance(2 * HOUR);
+  assert.equal(gladys.fake.connectionStatuses.length, statuses, 'no status after stop');
+  assert.equal(cloud.requests.length, requests);
+  assert.equal(clock.pending, 0);
+});
+
+test('an unreadable live answer doubles the wait at each failure', async (t) => {
+  const clock = testClock();
+  const cloud = fakeCloud(clock, { stream: () => reply(200, '[]') });
+  const { wait } = await setup(t, { clock, cloud });
+  assert.equal(cloud.count('stream'), 1);
+  await wait(2 * MINUTE);
+  assert.equal(cloud.count('stream'), 2);
+  await wait(3 * MINUTE + 30 * SECOND);
+  assert.equal(cloud.count('stream'), 2, 'then 4 minutes, not 2 again');
+  await wait(MINUTE);
+  assert.equal(cloud.count('stream'), 3);
+});
+
+test('after a day offline the statistics are caught up 6 hours per read, each bucket once', async (t) => {
+  const clock = testClock({ start: START });
+  const store = createMemoryStore();
+  const one = await setup(t, { clock, store });
+  const placed = store.data.sites[SM_ID].cursor;
+  await one.app.stop();
+  await clock.advance(DAY);
+  const cloud = fakeCloud(clock);
+  const two = await setup(t, { clock, cloud, store });
+  await two.wait(2 * HOUR);
+  const ranges = cloud.requests.filter((r) => r.kind === 'range');
+  assert.ok(ranges.length >= 5, `${ranges.length} reads`);
+  for (const r of ranges) {
+    assert.ok(Date.parse(r.query.to) - Date.parse(r.query.from) <= 6 * HOUR, r.query.from);
+  }
+  const site = store.data.sites[SM_ID];
+  assert.ok(site.at >= clock.now() - 30 * MINUTE, 'caught up');
+  assert.equal(site.wh.production, exact(site, placed), 'no bucket lost nor counted twice');
+});
+
+test('the daily budget counts every request: the 2,000th is the last of the day', async (t) => {
+  const clock = testClock({ start: START });
+  const store = createMemoryStore({
+    requests: { day: Math.floor(START / DAY), count: 1995 },
+  });
+  const { gladys, cloud, wait } = await setup(t, { clock, store });
+  await wait(10 * MINUTE);
+  assert.equal(cloud.requests.length, 5);
+  assert.equal(store.data.requests.count, 2000);
+  assert.match(status(gladys).message.en, /Daily number of requests/);
 });

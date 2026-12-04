@@ -14,14 +14,14 @@
   {
     "name": "buckets not yet settled counted",
     "file": "src/energy.js",
-    "from": "(b) => b.t + stepMs <= serverNow - settleMs &&",
-    "to": "(b) => b.t <= serverNow &&"
+    "from": "  const settled = Math.min(serverNow - settleMs, to);",
+    "to": "  const settled = to;"
   },
   {
     "name": "a bucket counted twice",
     "file": "src/energy.js",
-    "from": "(next.cursor === null || b.t > next.cursor)",
-    "to": "(next.cursor === null || b.t >= next.cursor)"
+    "from": "      const before = next.seen[t]?.[counter] ?? 0;",
+    "to": "      const before = 0;"
   },
   {
     "name": "an out of bounds bucket counted",
@@ -38,8 +38,8 @@
   {
     "name": "the first answer counted",
     "file": "src/energy.js",
-    "from": "    next.cursor = ready.at(-1).t;\n",
-    "to": ""
+    "from": "    next.cursor = last.t + stepMs;",
+    "to": "    next.cursor = buckets[0].t;"
   },
   {
     "name": "counters published although the save failed",
@@ -50,7 +50,7 @@
   {
     "name": "the same source time published again",
     "file": "src/app.js",
-    "from": "    if (this.memory.live[smId]?.t === t) {",
+    "from": "    if (last !== undefined && t <= last && last <= serverNow + TIMINGS.futureSkew) {",
     "to": "    if (false) {"
   },
   {
@@ -92,8 +92,8 @@
   {
     "name": "reads sent while /data is unreadable",
     "file": "src/app.js",
-    "from": "    if (!this.loaded || this.config.problem) return;",
-    "to": "    if (this.config.problem) return;"
+    "from": "    if (this.closed || !this.loaded || this.config.problem) return;",
+    "to": "    if (this.closed || this.config.problem) return;"
   },
   {
     "name": "the backoff not doubled",
@@ -136,5 +136,83 @@
     "file": "src/app.js",
     "from": "    if (this.loaded || this.loading) return this.loading;",
     "to": "    if (this.loaded) return this.loading;"
+  },
+  {
+    "name": "the bucket size of the answer ignored (R4)",
+    "file": "src/app.js",
+    "from": "    if (parsed.interval !== TIMINGS.bucket) {",
+    "to": "    if (false) {"
+  },
+  {
+    "name": "a request not counted in the daily budget (R7)",
+    "file": "src/app.js",
+    "from": "    this.memory.requests.count += 1;\n",
+    "to": ""
+  },
+  {
+    "name": "a missing bucket left at once (no 2-hour wait)",
+    "file": "src/energy.js",
+    "from": "  const final = Math.min(serverNow - holdMs, to);",
+    "to": "  const final = settled;"
+  },
+  {
+    "name": "two buckets of the same time: the larger value counted",
+    "file": "src/energy.js",
+    "from": "a === undefined || b === undefined ? undefined : Math.min(a, b);",
+    "to": "a === undefined || b === undefined ? undefined : Math.max(a, b);"
+  },
+  {
+    "name": "the cursor brought back to the local clock",
+    "file": "src/store.js",
+    "from": "    const cursor = finite(site.cursor) && site.cursor > 0 ? site.cursor : null;",
+    "to": "    const cursor = finite(site.cursor) && site.cursor > 0 ? Math.min(site.cursor, now) : null;"
+  },
+  {
+    "name": "a cursor ahead of the server's clock trusted",
+    "file": "src/energy.js",
+    "from": "  typeof cursor !== 'number' || cursor > serverNow + aheadMs;",
+    "to": "  typeof cursor !== 'number';"
+  },
+  {
+    "name": "the statistics window not bounded",
+    "file": "src/energy.js",
+    "from": "  return { from, to: Math.min(from + windowMs, serverNow) };",
+    "to": "  return { from, to: serverNow };"
+  },
+  {
+    "name": "an older live date published",
+    "file": "src/app.js",
+    "from": "    if (last !== undefined && t <= last && last <= serverNow + TIMINGS.futureSkew) {",
+    "to": "    if (last !== undefined && t === last && last <= serverNow + TIMINGS.futureSkew) {"
+  },
+  {
+    "name": "stale live values republished by DEVICE_UPDATED",
+    "file": "src/app.js",
+    "from": "    return age < TIMINGS.staleAfter ? this.values : undefined;",
+    "to": "    return this.values;"
+  },
+  {
+    "name": "a timer set after stop()",
+    "file": "src/app.js",
+    "from": "    if (this.closed || !this.loaded || this.blocked) return;",
+    "to": "    if (!this.loaded || this.blocked) return;"
+  },
+  {
+    "name": "started after stop() during getConfig()",
+    "file": "src/app.js",
+    "from": "    // stop() while getConfig() was running: nothing starts.\n    if (this.closed) return;\n",
+    "to": ""
+  },
+  {
+    "name": "the failures reset by an unreadable answer",
+    "file": "src/app.js",
+    "from": "  async liveRead({ json, serverNow }, mono = this.monotonic()) {\n",
+    "to": "  async liveRead({ json, serverNow }, mono = this.monotonic()) {\n    this.failures = 0;\n"
+  },
+  {
+    "name": "/data read before its size is checked",
+    "file": "src/store.js",
+    "from": "      if (!(info.size <= MAX_BYTES)) throw new StoreUnreadable('too large');",
+    "to": ""
   }
 ]

@@ -68,8 +68,8 @@ export const T = {
     'Cet identifiant Solar Manager n’est pas valide (3 à 24 lettres, chiffres, - ou _).',
   ),
   refused: both(
-    'Solar Manager refused this API key (HTTP 401). Nothing more is sent with it: enter another key, or click "Test Solar Manager" to try it again once.',
-    'Solar Manager a refusé cette clé d’API (HTTP 401). Plus rien n’est envoyé avec elle : saisissez une autre clé, ou cliquez sur « Tester Solar Manager » pour l’essayer une fois.',
+    'Solar Manager refused this API key (HTTP 401). Nothing more is sent with it: enter another key, or click "Test Solar Manager" to try it again once. A key with rotation on expires after 30 days.',
+    'Solar Manager a refusé cette clé d’API (HTTP 401). Plus rien n’est envoyé avec elle : saisissez une autre clé, ou cliquez sur « Tester Solar Manager » pour l’essayer une fois. Une clé avec rotation expire au bout de 30 jours.',
   ),
   denied: both(
     'Solar Manager denies access to this gateway (HTTP 403): check the Solar Manager ID. Tried again later.',

@@ -37,8 +37,10 @@ deux fois.
 1. Dans votre compte Solar Manager, créez une **clé d'API** (le menu exact n'a
    pas été vérifié avec un vrai compte : cherchez dans les réglages du compte ou
    développeur de l'application web Solar Manager). Laissez la **rotation des
-   clés désactivée** : une clé renouvelée change à chaque renouvellement et
-   l'intégration ne peut pas la garder.
+   clés désactivée** : cette version envoie la clé telle quelle et ne gère pas son
+   renouvellement (avec la rotation, chaque renouvellement invalide l'ancienne clé,
+   et un renouvellement interrompu la perdrait). Une clé avec rotation expire au
+   bout de 30 jours.
 2. Relevez l'**identifiant Solar Manager (smId)** de votre passerelle dans
    l'application Solar Manager.
 3. Dans Gladys, ouvrez l'intégration, collez la clé et le smId, enregistrez.
@@ -52,15 +54,20 @@ dans les journaux, le statut ni le volume `/data` de l'intégration.
 
 - **Valeurs en direct** chaque minute (réglage de 60 à 3 600 s) : puissances et
   charge de la batterie. Une valeur n'est publiée que si sa date (donnée par Solar
-  Manager) est nouvelle et a moins de 2 heures ; une passerelle hors ligne se voit
-  dans le statut, et ses anciennes valeurs ne sont pas republiées.
+  Manager) est plus récente que la dernière vue et a moins de 2 heures ; une
+  passerelle hors ligne se voit dans le statut, et ses anciennes valeurs ne sont
+  pas republiées (ni quand vous ajoutez ou modifiez un appareil).
 - **Énergie** toutes les 15 minutes : l'API n'a pas de compteur à vie, l'intégration
   additionne donc l'énergie des statistiques par 5 minutes, chaque période une
-  fois, une fois terminée depuis 10 minutes. Ce qu'elle a compté est enregistré
-  dans `/data` avant d'être affiché : un redémarrage ne compte rien deux fois.
-  Dans le doute elle compte moins, jamais plus : une période au-dessus de votre
-  puissance maximale, négative ou illisible n'est pas comptée ; après une panne de
-  plus de 2 jours, les périodes plus anciennes sont perdues.
+  fois, dès qu'elle est terminée depuis 10 minutes. Une période absente, vide ou
+  incomplète est attendue : relue à chaque lecture jusqu'à 2 heures après sa fin
+  (seul ce qui s'y est ajouté est compté), puis laissée. Ce qu'elle a compté est
+  enregistré dans `/data` avant d'être affiché : un redémarrage ne compte rien
+  deux fois. Dans le doute elle compte moins : une période au-dessus de votre
+  puissance maximale, négative ou illisible n'est pas comptée, ni une réponse
+  dans une autre taille de période que 5 minutes ; après une panne, le retard est
+  rattrapé par tranches de 6 heures, et les périodes de plus de 2 jours sont
+  perdues.
 - Les **deux index** (production solaire, énergie achetée) sont vérifiés encore
   avant que Gladys les compte : une baisse ou un saut est retenu, affiché dans le
   statut, et pris seulement quand vous cliquez sur **Accepter les index retenus**.

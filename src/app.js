@@ -30,7 +30,7 @@ import { readRange, readStream } from './api.js';
 import { normalizeConfig } from './config.js';
 import { INDEX_SLACK_KWH, LIMITS, MINUTE, TIMINGS } from './constants.js';
 import { KINDS, buildDevice, counterFeatures, deviceIds, kindsOf, liveStates } from './devices.js';
-import { countBuckets, kwhOf, rangeStart } from './energy.js';
+import { countBuckets, kwhOf, rangeWindow } from './energy.js';
 import { IndexGuard } from './guard.js';
 import { SolarError, errorReason, httpsTransport, networkError } from './http.js';
 import { FEATURE_NAMES, T, age, join } from './i18n.js';
@@ -127,6 +127,8 @@ export class SolarManagerApp {
     this.configTimer = undefined;
     this.configFailures = 0;
     this.started = false;
+    /** Set by stop() for good: no timer and no request after it. */
+    this.closed = false;
     this.running = undefined;
     this.inflight = undefined;
     /** The refused key, this process only (the prints stay in /data). */
@@ -145,6 +147,7 @@ export class SolarManagerApp {
   /** Forgets the state of this run tied to the key and the gateway (pauses stay). */
   reset() {
     this.values = undefined;
+    this.valuesAt = undefined;
     this.kinds = new Set(['site']);
     this.guards = new Map();
     this.failures = 0;
@@ -175,11 +178,13 @@ export class SolarManagerApp {
    * getConfig() failing is tried again without end (5, 10, 30, 60 s).
    */
   async connected() {
+    if (this.closed) return;
     this.clearConfigTimer();
     let raw;
     try {
       raw = await this.gladys.getConfig();
     } catch (err) {
+      if (this.closed) return;
       this.logger.warn(`Reading the configuration failed: ${err?.message ?? err}`);
       const steps = TIMINGS.configRetry;
       const wait = steps[Math.min(this.configFailures, steps.length - 1)];
@@ -191,6 +196,8 @@ export class SolarManagerApp {
       await this.setStatus(false, T.configUnread, { force: true });
       return;
     }
+    // stop() while getConfig() was running: nothing starts.
+    if (this.closed) return;
     this.configFailures = 0;
     if (!this.started) {
       this.started = true;
@@ -208,16 +215,23 @@ export class SolarManagerApp {
   }
 
   async start(raw = {}) {
+    if (this.closed) return;
     this.config = normalizeConfig(raw);
     this.publisher.start();
     await this.ensureLoaded();
+    if (this.closed) return;
     await this.publishStatus();
     await this.publishDevices();
     this.schedule();
   }
 
-  /** Stops every timer and the request in flight; the last save waits 2 s at most. */
+  /**
+   * Stops every timer and the request in flight, for good (`closed`: no timer
+   * nor request after it, even from a read or a getConfig() still running);
+   * the last save waits 2 s at most.
+   */
   async stop() {
+    this.closed = true;
     this.generation += 1;
     this.clearTimer();
     this.clearConfigTimer();
@@ -313,7 +327,7 @@ export class SolarManagerApp {
     if (this.loaded) return true;
     await within(this.startLoad(), TIMINGS.storeRetry, this.timers, undefined);
     if (this.loaded) return true;
-    if (!this.storeTimer) {
+    if (!this.storeTimer && !this.closed) {
       const generation = this.generation;
       this.storeTimer = this.timers.setTimeout(async () => {
         this.storeTimer = undefined;
@@ -403,18 +417,19 @@ export class SolarManagerApp {
 
   schedule() {
     this.clearTimer();
-    if (!this.loaded || this.blocked) return;
+    if (this.closed || !this.loaded || this.blocked) return;
     const mono = this.monotonic();
     const wait = Math.max(0, this.dueAt(mono) - mono);
     const generation = this.generation;
     this.timer = this.timers.setTimeout(() => {
       this.timer = undefined;
-      if (generation === this.generation) this.tick();
+      if (generation === this.generation && !this.closed) this.tick();
     }, wait);
   }
 
   /** One cycle unless one is running; the next one is scheduled after it. */
   tick({ force = false } = {}) {
+    if (this.closed) return Promise.resolve();
     if (this.running) return this.running;
     this.running = this.cycle({ force })
       .catch((err) => this.logger.error('Read cycle failed', err))
@@ -437,6 +452,8 @@ export class SolarManagerApp {
 
   /** The transport, counted in the budget, abortable by stop(), errors made safe. */
   async transport(url, options) {
+    // The last check before a request: nothing leaves after stop().
+    if (this.closed) throw new SolarError('aborted', 'stopped');
     this.countRequest();
     const controller = new AbortController();
     this.inflight = controller;
@@ -467,7 +484,7 @@ export class SolarManagerApp {
    */
   async cycle({ force = false } = {}) {
     const generation = this.generation;
-    if (!this.loaded || this.config.problem) return;
+    if (this.closed || !this.loaded || this.config.problem) return;
     if (!force && this.isRefused(this.config.apiKey)) return;
     const mono = this.monotonic();
     if (this.pauseLeft(mono) > 0) return;
@@ -486,9 +503,9 @@ export class SolarManagerApp {
       return;
     }
     if (generation !== this.generation) return;
-    await this.liveRead(live);
+    await this.liveRead(live, mono);
     if (generation !== this.generation) return;
-    await this.maybeRange(generation, mono);
+    await this.maybeRange(generation, mono, live.serverNow);
     if (generation !== this.generation) return;
     // The source time of the live values and the guard states, for a restart.
     await this.save();
@@ -498,10 +515,7 @@ export class SolarManagerApp {
   }
 
   /** A live answer: the refusal lifted, the values published when their source time is new and fresh. */
-  async liveRead({ json, serverNow }) {
-    this.failures = 0;
-    this.backoffDue = undefined;
-    this.problem = undefined;
+  async liveRead({ json, serverNow }, mono = this.monotonic()) {
     if (this.memory.refused) {
       this.memory.refused = null;
       this.refusedKey = undefined;
@@ -515,6 +529,10 @@ export class SolarManagerApp {
       await this.failed(err);
       return;
     }
+    // Reset only by a readable answer: an unreadable one keeps doubling the wait.
+    this.failures = 0;
+    this.backoffDue = undefined;
+    this.problem = undefined;
     this.okOnce = true;
     const { smId } = this.config;
     const { t, values } = parsed;
@@ -528,12 +546,15 @@ export class SolarManagerApp {
       return;
     }
     this.liveProblem = undefined;
-    if (this.memory.live[smId]?.t === t) {
-      // The same source time: nothing new, never published again as new.
+    const last = this.memory.live[smId]?.t;
+    if (last !== undefined && t <= last && last <= serverNow + TIMINGS.futureSkew) {
+      // The same or an older source time: nothing new, never published as new.
       return;
     }
     this.memory.live[smId] = { t, changedAt: this.now() };
     this.values = values;
+    /** How old the values were, and when (monotonic): republished only while fresh. */
+    this.valuesAt = { age: this.liveAge, mono };
     let grew = false;
     for (const kind of kindsOf(values)) {
       if (!this.kinds.has(kind)) {
@@ -545,23 +566,34 @@ export class SolarManagerApp {
     this.queueLive();
   }
 
-  /** The statistics, every 15 minutes (doubled up to 1 hour after a 401/403). */
-  async maybeRange(generation, mono) {
+  /** The last live values while their source time is less than 2 hours old (and no problem since). */
+  freshValues(mono = this.monotonic()) {
+    if (!this.values || !this.valuesAt || this.liveProblem) return undefined;
+    const age = this.valuesAt.age + Math.max(0, mono - this.valuesAt.mono);
+    return age < TIMINGS.staleAfter ? this.values : undefined;
+  }
+
+  /**
+   * The statistics, every 15 minutes (doubled up to 1 hour after a 401/403),
+   * placed by the server's clock of the live answer just read (`serverNow`).
+   */
+  async maybeRange(generation, mono, serverNow = this.now()) {
     const step = Math.max(TIMINGS.rangeEvery, this.rangeStep);
     if (this.lastRangeAt !== undefined && mono < this.lastRangeAt + step) return;
     this.lastRangeAt = mono;
     this.memory.lastRangeAt = this.now();
     const { smId } = this.config;
     const stepMs = TIMINGS.bucket * 1000;
-    const serverGuess = this.now();
     const site = this.memory.sites[smId];
-    const from = rangeStart(site, serverGuess, { stepMs, lookbackMs: TIMINGS.rangeLookback });
+    const { from, to } = rangeWindow(site, serverNow, { stepMs });
+    // Nothing can have ended yet (a cursor just ahead of the server's clock).
+    if (to - from < stepMs) return;
     let answer;
     try {
       answer = await readRange((u, o) => this.transport(u, o), smId, {
         ...this.options(),
         from,
-        to: serverGuess,
+        to,
         interval: TIMINGS.bucket,
       });
     } catch (err) {
@@ -588,20 +620,38 @@ export class SolarManagerApp {
       this.logger.warn(`Reading the statistics failed: ${errorReason(err)}`);
       return;
     }
-    const realStep = (parsed.interval ?? TIMINGS.bucket) * 1000;
+    // Only an answer in the buckets asked for: another size would overlap them.
+    if (parsed.interval !== TIMINGS.bucket) {
+      this.logger.warn(
+        `Solar Manager answered the statistics in buckets of ${parsed.interval ?? '?'} s, not ${TIMINGS.bucket} s: nothing counted, tried again later`,
+      );
+      return;
+    }
+    if (site?.cursor !== undefined && site.cursor > answer.serverNow + TIMINGS.cursorAhead) {
+      this.logger.warn(
+        'The saved energy cursor is ahead of the clock of Solar Manager: placed again (nothing counted up to now)',
+      );
+    }
     const {
       site: next,
       counted,
       skipped,
+      lost,
     } = countBuckets(site, parsed.buckets, {
-      stepMs: realStep,
+      stepMs,
       serverNow: answer.serverNow,
-      settleMs: TIMINGS.bucketSettle,
+      from,
+      to,
       maxKw: this.config.maxKw,
       seed: this.seedOf(smId),
     });
     if (skipped > 0) {
       this.logger.warn(`${skipped} energy value(s) of Solar Manager out of bounds: not counted`);
+    }
+    if (lost > 0) {
+      this.logger.warn(
+        `${lost} energy bucket(s) of Solar Manager still missing after 2 hours: left out (counted less)`,
+      );
     }
     const before = this.memory.sites[smId];
     this.memory.sites[smId] = next;
@@ -619,10 +669,11 @@ export class SolarManagerApp {
     this.applyCounters();
   }
 
-  /** The source time of the saved counters: the end of the last bucket counted. */
+  /** The source time of the saved counters: the end of the last bucket that brought energy. */
   get dataAt() {
-    const cursor = this.memory.sites[this.config.smId]?.cursor;
-    return typeof cursor === 'number' ? cursor + TIMINGS.bucket * 1000 : undefined;
+    const site = this.memory.sites[this.config.smId];
+    const at = site?.at ?? site?.cursor;
+    return typeof at === 'number' ? at : undefined;
   }
 
   /** The Wh a counter starts from when it has none: the value Gladys holds, or 0. */
@@ -800,12 +851,16 @@ export class SolarManagerApp {
     }
   }
 
-  /** The live values of the last fresh read, for the created features. */
+  /**
+   * The live values of the last read, for the created features, only while
+   * they are fresh (deviceCreated / DEVICE_UPDATED never republish a stale one).
+   */
   queueLive(created = this.createdFeatures()) {
-    if (!this.values) return;
+    const values = this.freshValues();
+    if (!values) return;
     const { smId } = this.config;
     for (const kind of this.kinds) {
-      for (const [featureId, value] of liveStates(this.gladys, kind, smId, this.values)) {
+      for (const [featureId, value] of liveStates(this.gladys, kind, smId, values)) {
         if (created.has(featureId)) this.publisher.push(featureId, { state: value });
       }
     }

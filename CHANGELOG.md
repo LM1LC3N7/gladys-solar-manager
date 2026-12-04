@@ -18,3 +18,17 @@ the notes of the version's GitHub Release.
   5-minute statistics (solar production and energy bought as guarded Gladys
   indexes, consumption and injection as plain totals). Pauses on 429 and 5xx,
   refused key kept as prints in `/data`, daily budget, Test and Accept buttons.
+
+### Fixed
+
+- Energy counters: a bucket is never counted twice (repeated in an answer,
+  answered in another bucket size, or after a restart with the local clock
+  behind); a missing, empty or late bucket is waited for 2 hours instead of
+  being lost at once; an outage is caught up 6 hours per statistics read.
+- Live values: a value dated before the last one seen is never published, and
+  adding or editing a device never republishes a value over 2 hours old.
+- Stopping the integration leaves no timer and sends no request, even during a
+  read or while the configuration is read.
+- An unreadable live answer now doubles the wait at each failure, as documented.
+- `/data`: the file size is checked before the file is read.
+- Docs: the real reason why key rotation must stay off.

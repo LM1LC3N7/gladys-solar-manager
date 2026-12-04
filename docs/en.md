@@ -35,8 +35,10 @@ be counted twice.
 
 1. In your Solar Manager account, create an **API key** (the exact menu was not
    checked with a real account: look in the account or developer settings of
-   the Solar Manager web app). Leave the **key rotation off**: a rotated key
-   changes at every renewal and the integration cannot store it.
+   the Solar Manager web app). Leave the **key rotation off**: this version sends
+   the key as it is and does not handle its renewal (with rotation on, every
+   renewal voids the previous key, and an interrupted renewal would lose it). A
+   key with rotation on expires after 30 days.
 2. Find the **Solar Manager ID (smId)** of your gateway in the Solar Manager app.
 3. In Gladys, open the integration, paste the key and the smId, save.
 4. In **Discovery**, add the devices you want.
@@ -48,15 +50,19 @@ the logs, the status nor the `/data` volume of the integration.
 ## How it reads
 
 - **Live values** every minute (setting from 60 to 3,600 s): powers and battery
-  charge. A value is published only when its date (given by Solar Manager) is new
-  and less than 2 hours old; a gateway offline shows in the status, and its old
-  values are not published again.
+  charge. A value is published only when its date (given by Solar Manager) is newer
+  than the last one seen and less than 2 hours old; a gateway offline shows in
+  the status, and its old values are not published again (nor when you add or
+  edit a device).
 - **Energy** every 15 minutes: the API has no lifetime counter, so the
   integration adds up the energy of the 5-minute statistics, each period once,
-  once it ended 10 minutes ago. What it counted is saved in `/data` before it is
-  shown, so a restart counts nothing twice. In doubt it counts less, never more:
-  a period above your maximum power, below zero or unreadable is not counted;
-  after an outage of more than 2 days, the older periods are lost.
+  from 10 minutes after its end. A period missing, empty or incomplete is waited
+  for: read again at every read until 2 hours after its end (only what was added
+  to it is counted), then left. What it counted is saved in `/data` before it is
+  shown, so a restart counts nothing twice. In doubt it counts less: a period
+  above your maximum power, below zero or unreadable is not counted, nor an
+  answer in another period size than 5 minutes; after an outage, the backlog is
+  caught up 6 hours at a time, and periods older than 2 days are lost.
 - The **two indexes** (solar production, energy bought) are checked again before
   Gladys counts them: a drop or a jump is held back, shown in the status, and
   taken only when you click **Accept the held indexes**.

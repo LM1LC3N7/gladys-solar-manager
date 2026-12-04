@@ -7,7 +7,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import http from 'node:http';
 import { apiKeyOf, normalizeConfig, smIdOf } from '../src/config.js';
-import { countBuckets, kwhOf, rangeStart } from '../src/energy.js';
+import { countBuckets, kwhOf, rangeWindow } from '../src/energy.js';
 import {
   SolarError,
   createTransport,
@@ -94,45 +94,154 @@ test('model: statistics sorted, bounded, unreadable entries dropped', () => {
   assert.throws(() => parseRange({ data: 'x' }), SolarError);
 });
 
-test('energy: the first answer places the cursor; each bucket counted once; never a drop', () => {
+const HOUR = 60 * MINUTE;
+const bucket = (t, wh) => ({ t, wh });
+/** Full 100 Wh buckets from `from` (included) to `to` (excluded). */
+const full = (from, to, wh = { production: 100 }) => {
+  const list = [];
+  for (let t = from; t < to; t += BUCKET) list.push(bucket(t, { ...wh }));
+  return list;
+};
+/** One statistics read: the window of the site, then the count (as the app does). */
+function read(site, serverNow, answer, extra = {}) {
+  const { from, to } = rangeWindow(site, serverNow, { stepMs: BUCKET });
+  const buckets = typeof answer === 'function' ? answer(from, to) : answer;
+  return countBuckets(site, buckets, { stepMs: BUCKET, serverNow, from, to, maxKw: 36, ...extra });
+}
+// A cursor on the 5-minute grid, two hours before START.
+const C0 = Math.floor((START - 2 * HOUR) / BUCKET) * BUCKET;
+const placed = { cursor: C0, at: C0, wh: { production: 0 }, seen: {} };
+
+test('energy: the first answer places the cursor (end of a bucket); each bucket counted once; never a drop', () => {
   const now = START;
-  const opts = { stepMs: BUCKET, serverNow: now, settleMs: 10 * MINUTE, maxKw: 36 };
-  const bucket = (t, wh) => ({ t, wh });
   const t0 = Math.floor((now - 30 * MINUTE) / BUCKET) * BUCKET;
-  const buckets = [0, 1, 2, 3, 4, 5].map((i) => bucket(t0 + i * BUCKET, { production: 100 }));
-  const first = countBuckets(undefined, buckets, { ...opts, seed: { production: 7000 } });
+  const buckets = full(t0, t0 + 6 * BUCKET);
+  const first = read(undefined, now, buckets, { seed: { production: 7000 } });
   assert.equal(first.counted, 0);
+  assert.equal(first.placed, true);
   assert.equal(first.site.wh.production, 7000, 'seeded from Gladys');
-  assert.ok(first.site.cursor + BUCKET <= now - 10 * MINUTE, 'only settled buckets');
-  const later = { ...opts, serverNow: now + 15 * MINUTE };
-  const more = [...buckets, ...[6, 7, 8].map((i) => bucket(t0 + i * BUCKET, { production: 100 }))];
-  const second = countBuckets(first.site, more, later);
+  assert.ok(first.site.cursor <= now - 10 * MINUTE, 'only settled buckets');
+  assert.equal(first.site.cursor, t0 + 4 * BUCKET, 'the end of the last settled bucket');
+  const later = now + 15 * MINUTE;
+  const more = full(t0, t0 + 9 * BUCKET);
+  const second = read(first.site, later, more);
   assert.equal(second.site.wh.production, 7000 + second.counted * 100);
+  assert.equal(
+    second.counted,
+    (later - 10 * MINUTE - first.site.cursor - (later % BUCKET)) / BUCKET,
+  );
   assert.ok(second.counted >= 2);
+  // Every bucket counted after the cursor: none of the first answer.
+  assert.deepEqual(
+    Object.keys(second.site.seen).map(Number),
+    more.map((b) => b.t).filter((t) => t >= first.site.cursor && t + BUCKET <= later - 10 * MINUTE),
+  );
   // The same answer again: nothing counted twice.
-  const third = countBuckets(second.site, more, later);
+  const third = read(second.site, later, more);
   assert.equal(third.counted, 0);
   assert.equal(third.site.wh.production, second.site.wh.production);
   assert.equal(first.site.wh.production, 7000, 'the old state untouched');
-  // Out of bounds (36 kW x 5 min = 3 kWh + 50 Wh) or negative: not counted.
+  assert.equal(kwhOf(1234.4), 1.234);
+});
+
+test('energy: out of bounds, negative, off the grid: not counted', () => {
+  const now = START;
+  // 36 kW x 5 min = 3 kWh + 50 Wh.
   const top = (36 * 1000 * 5) / 60 + 50;
   const odd = [
-    bucket(third.site.cursor + BUCKET, { production: top }),
-    bucket(third.site.cursor + 2 * BUCKET, { production: top + 1 }),
-    bucket(third.site.cursor + 3 * BUCKET, { production: -1 }),
+    bucket(C0, { production: top }),
+    bucket(C0 + BUCKET, { production: top + 1 }),
+    bucket(C0 + 2 * BUCKET, { production: -1 }),
+    bucket(C0 + 3 * BUCKET + 60_000, { production: 100 }),
   ];
-  const fourth = countBuckets(third.site, odd, { ...opts, serverNow: now + 2 * 60 * MINUTE });
-  assert.equal(fourth.site.wh.production, third.site.wh.production + top);
-  assert.equal(fourth.skipped, 2);
-  assert.equal(kwhOf(1234.4), 1.234);
-  assert.equal(
-    rangeStart({ cursor: now - 5 * 86_400_000 }, now, {
-      stepMs: BUCKET,
-      lookbackMs: 2 * 86_400_000,
-    }),
-    now - 2 * 86_400_000,
-    'never older than the look-back',
+  const out = read(placed, now, odd);
+  assert.equal(out.site.wh.production, top);
+  assert.equal(out.skipped, 2);
+});
+
+test('energy: a bucket twice in one answer counts once (the smaller value)', () => {
+  const twice = [
+    bucket(C0, { production: 100 }),
+    bucket(C0, { production: 100 }),
+    bucket(C0 + BUCKET, { production: 100 }),
+    bucket(C0 + BUCKET, { production: 150 }),
+  ];
+  const out = read(placed, START, twice);
+  assert.equal(out.site.wh.production, 200, 'never 300 Wh for two buckets of 100 Wh');
+  // The same again: nothing more; the larger value later: only the growth.
+  const again = read(out.site, START, twice);
+  assert.equal(again.site.wh.production, 200);
+});
+
+test('energy: missing, empty or late buckets are waited for 2 hours, then left; only growth added', () => {
+  const now = START;
+  const late = C0 + 5 * BUCKET;
+  const empty = C0 + 6 * BUCKET;
+  const partial = C0 + 7 * BUCKET;
+  const first = read(placed, now, (from, to) =>
+    full(from, to)
+      .filter((b) => b.t !== late)
+      .map((b) =>
+        b.t === empty
+          ? bucket(empty, {})
+          : b.t === partial
+            ? bucket(partial, { production: 40 })
+            : b,
+      ),
   );
+  const settled = (now - 10 * MINUTE - C0 - (now % BUCKET)) / BUCKET;
+  assert.equal(first.site.wh.production, (settled - 3) * 100 + 40);
+  // 15 minutes later the cloud has them all: each counted, to its full value, once.
+  const second = read(first.site, now + 15 * MINUTE, (from, to) => full(from, to));
+  const settled2 = settled + 3;
+  assert.equal(second.site.wh.production, settled2 * 100, 'absent, empty, partial: completed');
+  // Read again 3 hours later: the cursor closes them; nothing twice.
+  const third = read(second.site, now + 3 * HOUR, (from, to) => full(from, to));
+  const settled3 = (now + 3 * HOUR - 10 * MINUTE - C0 - (now % BUCKET)) / BUCKET;
+  assert.equal(third.site.wh.production, settled3 * 100);
+  assert.ok(third.site.cursor >= now + HOUR - BUCKET, 'closed after 2 hours');
+  assert.ok(Object.keys(third.site.seen).every((t) => Number(t) >= third.site.cursor));
+});
+
+test('energy: a bucket still missing after 2 hours is left out, never counted later', () => {
+  const now = START;
+  const gone = C0 + BUCKET;
+  const without = (from, to) => full(from, to).filter((b) => b.t !== gone);
+  const first = read(placed, now + HOUR, without);
+  assert.equal(first.lost, 1, 'said in the log');
+  assert.ok(first.site.cursor > gone);
+  const total = first.site.wh.production;
+  // It arrives at last: before the cursor, never counted.
+  const second = read(first.site, now + HOUR, (from, to) => [
+    bucket(gone, { production: 100 }),
+    ...without(from, to),
+  ]);
+  assert.equal(second.site.wh.production, total);
+});
+
+test('energy: the window starts at the cursor, at most 6 hours, never past the look-back', () => {
+  const now = START;
+  assert.deepEqual(rangeWindow(placed, now, { stepMs: BUCKET }), { from: C0, to: now });
+  const old = { cursor: C0 - 24 * HOUR };
+  assert.deepEqual(rangeWindow(old, now, { stepMs: BUCKET }), {
+    from: C0 - 24 * HOUR,
+    to: C0 - 18 * HOUR,
+  });
+  const lost = rangeWindow({ cursor: C0 - 5 * 24 * HOUR }, now, { stepMs: BUCKET });
+  assert.ok(lost.from >= now - 2 * 24 * HOUR && lost.from < now - 2 * 24 * HOUR + BUCKET);
+  assert.ok((lost.from - C0) % BUCKET === 0, 'kept on the grid of the cursor');
+  // Counted from the look-back: the older buckets are lost, the cursor jumps.
+  const out = read({ cursor: C0 - 5 * 24 * HOUR, wh: { production: 0 } }, now, (from, to) =>
+    full(from, to),
+  );
+  assert.equal(out.site.wh.production, ((lost.to - lost.from) / BUCKET) * 100);
+  assert.equal(out.site.cursor, lost.to);
+  // A cursor more than an hour ahead of the server's clock: placed again, nothing counted.
+  const ahead = { cursor: now + 2 * HOUR, wh: { production: 500 } };
+  const again = read(ahead, now, (from, to) => full(from, to));
+  assert.equal(again.placed, true);
+  assert.equal(again.site.wh.production, 500);
+  assert.ok(again.site.cursor <= now - 10 * MINUTE);
 });
 
 test('/data repaired: future dates brought back, a pause past its end dropped, junk ignored', () => {
@@ -157,7 +266,29 @@ test('/data repaired: future dates brought back, a pause past its end dropped, j
   assert.equal(memory.lastAttemptAt, now);
   assert.equal(memory.refused, null);
   assert.deepEqual(memory.requests, { day: dayOf(now), count: 0 });
-  assert.deepEqual(memory.sites, { SM1: { cursor: now, wh: { import: 3 } } });
+  assert.deepEqual(memory.sites, {
+    SM1: { cursor: now + 5000, at: now + 5000, wh: { import: 3 }, seen: {} },
+  });
+  // The cursor is a source time: never brought back to the local clock.
+  const window = normalizeMemory(
+    {
+      sites: {
+        SM1: {
+          cursor: now + HOUR,
+          at: now + 2 * HOUR,
+          wh: {},
+          seen: { [now]: { production: 1 }, [now + HOUR]: { production: 2, x: 1, import: -1 } },
+        },
+      },
+    },
+    now - HOUR,
+  );
+  assert.deepEqual(window.sites.SM1, {
+    cursor: now + HOUR,
+    at: now + 2 * HOUR,
+    wh: {},
+    seen: { [now + HOUR]: { production: 2 } },
+  });
   assert.deepEqual(memory.indexes, { 'ext:a': { last: { value: 1, at: 2 }, held: null } });
   assert.equal(normalizeMemory({ pause: { kind: 'rate', until: now - 1 } }, now).pause, null);
   assert.equal(normalizeMemory(null, now).sites.constructor, Object);

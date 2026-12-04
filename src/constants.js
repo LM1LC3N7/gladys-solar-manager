@@ -52,8 +52,14 @@ export const TIMINGS = {
   rangeDeniedMax: HOUR,
   /** A bucket is counted once it ended this long ago (the gateway sends late). */
   bucketSettle: 10 * MINUTE,
+  /** A missing, empty or incomplete bucket is read again until it ended this long ago, then closed. */
+  bucketHold: 2 * HOUR,
   /** At most this far back after an outage (older buckets are lost: counted less). */
   rangeLookback: 2 * DAY,
+  /** One statistics read covers at most this much (an outage is caught up read after read). */
+  rangeWindow: 6 * HOUR,
+  /** A saved cursor further ahead of the server's clock than this is unreadable (placed again). */
+  cursorAhead: HOUR,
   /** The size of a bucket asked for (the API offers 300, 900, 3600). */
   bucket: 300,
   /** 429: Retry-After when given, within 1 minute and 6 hours; 15 minutes without it. */

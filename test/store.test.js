@@ -27,6 +27,7 @@ test('save: temporary file synced, renamed, then the directory synced; mode 0600
   const events = [];
   const fs = {
     readFile,
+    stat,
     rename: async (from, to) => {
       events.push([
         'rename',
@@ -61,16 +62,18 @@ test('save: temporary file synced, renamed, then the directory synced; mode 0600
 // load(): no chmod (skipped as root, in Docker): the failures come from an
 // injected `fs` or from what the file holds, so every case runs as root too.
 
-/** An `fs` whose readFile fails with `code`; renames recorded. */
+/** An `fs` whose stat and readFile fail with `code`; renames recorded. */
 function failingRead(code) {
   const renames = [];
+  const fail = async () => {
+    throw Object.assign(new Error(code), { code });
+  };
   return {
     renames,
     fs: {
       open,
-      readFile: async () => {
-        throw Object.assign(new Error(code), { code });
-      },
+      stat: fail,
+      readFile: fail,
       rename: async (from, to) => {
         renames.push([from, to]);
       },
@@ -114,6 +117,21 @@ test('load: a file over 1 MB is unreadable, even valid JSON, and left in place',
   assert.deepEqual(await readdir(dir), ['solar-manager.json']);
 });
 
+test('load: the size is checked before the file is read (a huge file never in memory)', async () => {
+  let reads = 0;
+  const fs = {
+    open,
+    stat: async () => ({ size: 500 * 1024 * 1024, isDirectory: () => false }),
+    readFile: async () => {
+      reads += 1;
+      return '{}';
+    },
+    rename: async () => {},
+  };
+  await assert.rejects(new FileStore({ dir: '/nowhere', fs }).load(), /too large/);
+  assert.equal(reads, 0);
+});
+
 test('load: torn JSON, an array or a number is moved to .bad and read as empty', async (t) => {
   for (const text of ['{"usage":[[1,2]', '[[1,2]]', '42']) {
     const { dir, store } = await tempStore(t);
@@ -130,6 +148,7 @@ test('load: a torn file that cannot be moved to .bad is unreadable (never overwr
   const fs = {
     open,
     readFile,
+    stat,
     rename: async () => {
       throw Object.assign(new Error('EROFS'), { code: 'EROFS' });
     },

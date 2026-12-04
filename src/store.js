@@ -3,15 +3,15 @@
 // never the API key (kept by Gladys): the pause after a 429, a 5xx or the
 // daily budget; when the last live read and the last statistics read started
 // (a restart never reads sooner); the requests of the UTC day; the refused
-// key as two 8-bit prints of a salted hash; the energy counters (cursor and
-// totals) and the source time of the last live values; the state of each
-// index guard. Written through a temporary file (fsync), a rename and an
+// key as two 8-bit prints of a salted hash; the energy counters (cursor,
+// totals and the open window) and the source time of the last live values;
+// the state of each index guard. Written through a temporary file (fsync), a rename and an
 // fsync of the directory, one save after the other. A missing file is empty;
 // a file that cannot be read (EACCES, EIO, EISDIR, too large) is NOT empty:
 // never overwritten; one that does not parse is moved aside to `.bad` first.
 // -----------------------------------------------------------------------------
 
-import { open, readFile, rename } from 'node:fs/promises';
+import { open, readFile, rename, stat } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 
 const MAX_BYTES = 1024 * 1024;
@@ -27,7 +27,7 @@ export class FileStore {
   constructor({
     dir = process.env.DATA_DIR || '/data',
     name = 'solar-manager.json',
-    fs = { open, readFile, rename },
+    fs = { open, readFile, rename, stat },
   } = {}) {
     this.path = join(dir, name);
     this.fs = fs; // injected by the tests (the fsync calls are counted there)
@@ -38,12 +38,18 @@ export class FileStore {
   async load() {
     let text;
     try {
+      // The size first: a huge file is never read into memory.
+      const info = await this.fs.stat(this.path);
+      if (info.isDirectory?.()) throw Object.assign(new Error('EISDIR'), { code: 'EISDIR' });
+      if (!(info.size <= MAX_BYTES)) throw new StoreUnreadable('too large');
       text = await this.fs.readFile(this.path, 'utf8');
     } catch (err) {
+      if (err instanceof StoreUnreadable) throw err;
       if (err?.code === 'ENOENT') return {};
       throw new StoreUnreadable(err?.code ?? 'error');
     }
-    if (text.length > MAX_BYTES) throw new StoreUnreadable('too large');
+    // Grown between the two calls: still bounded.
+    if (Buffer.byteLength(text, 'utf8') > MAX_BYTES) throw new StoreUnreadable('too large');
     let data;
     try {
       data = JSON.parse(text);
@@ -131,6 +137,9 @@ const ID = /^[A-Za-z0-9_-]{3,24}$/;
 const PAUSES = new Set(['rate', 'unavailable', 'budget']);
 /** Sites kept in /data at most (the last ones written win). */
 const SITES_KEPT = 5;
+/** Buckets of the open window kept per site (2 hours of 5 minutes, and a margin). */
+const SEEN_KEPT = 100;
+const COUNTER_NAMES = ['production', 'import', 'export', 'consumption'];
 
 /** The UTC day of a time: the daily budget counts from 00:00 UTC. */
 export const dayOf = (now) => Math.floor(now / 86_400_000);
@@ -165,11 +174,32 @@ export function normalizeMemory(raw, now) {
     if (!ID.test(id) || !isObject(site)) continue;
     const wh = {};
     for (const [counter, value] of Object.entries(isObject(site.wh) ? site.wh : {})) {
-      if (['production', 'import', 'export', 'consumption'].includes(counter)) {
+      if (COUNTER_NAMES.includes(counter)) {
         if (finite(value) && value >= 0) wh[counter] = value;
       }
     }
-    sites[id] = { cursor: past(site.cursor, now), wh };
+    // The cursor is a SOURCE time (the server's clock): never brought back to
+    // the local clock, which may be wrong after a restart (no RTC); the app
+    // checks it against the server's Date at the next statistics read.
+    const cursor = finite(site.cursor) && site.cursor > 0 ? site.cursor : null;
+    const seen = {};
+    if (cursor !== null && isObject(site.seen)) {
+      const times = Object.keys(site.seen)
+        .map(Number)
+        .filter((t) => Number.isSafeInteger(t) && t >= cursor && isObject(site.seen[t]))
+        .sort((a, b) => a - b)
+        .slice(-SEEN_KEPT);
+      for (const t of times) {
+        const entry = {};
+        for (const counter of COUNTER_NAMES) {
+          const value = site.seen[t][counter];
+          if (finite(value) && value >= 0) entry[counter] = value;
+        }
+        seen[t] = entry;
+      }
+    }
+    const at = cursor !== null && finite(site.at) && site.at > 0 ? site.at : cursor;
+    sites[id] = { cursor, at, wh, seen };
   }
   const live = {};
   for (const [id, entry] of Object.entries(isObject(raw?.live) ? raw.live : {}).slice(

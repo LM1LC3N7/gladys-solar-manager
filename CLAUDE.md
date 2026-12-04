@@ -64,7 +64,9 @@ scripts/              cover generator, mutants (list in scripts/mutants.json)
 - **The API key** stays in memory: never in a log, a status, an error, `/data`.
   A refused key leaves two 8-bit prints of a salted HMAC in `/data`.
 - **Energy**: a counter is saved to `/data` before it is published (a restart
-  never counts a bucket twice); in doubt, count less. The two Gladys indexes go
+  never counts a bucket twice); the cursor is a source time (never the local
+  clock); a missing bucket is waited for 2 hours (open window, only growth
+  added), then left; in doubt, count less. The two Gladys indexes go
   through `src/guard.js`.
 - **Clocks**: `monotonic` paces reads and pauses; the wall clock only dates
   `/data`; the guard gets the source time of the buckets.
