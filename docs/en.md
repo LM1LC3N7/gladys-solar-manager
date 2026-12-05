@@ -97,3 +97,5 @@ pause), or once per click after a refused key.
 - Answers are bounded (1 MB, 15 s).
 - Countries: Switzerland (Solar Manager is also sold in Germany and Austria; it
   should work there too, untested).
+
+Solar Manager and its logo are trademarks of Solar Manager AG. This integration is unofficial and is not affiliated with, endorsed or sponsored by Solar Manager AG.

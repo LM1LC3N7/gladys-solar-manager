@@ -36,3 +36,5 @@ multi-arch image to `ghcr.io/lm1lc3n7/gladys-solar-manager`.
 ## License
 
 Apache-2.0 (see [LICENSE](LICENSE) and [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)).
+
+Solar Manager and its logo are trademarks of Solar Manager AG. This integration is unofficial and is not affiliated with, endorsed or sponsored by Solar Manager AG.

@@ -14,3 +14,5 @@ author, Apache-2.0).
 
 Runtime dependency: `@gladysassistant/integration-sdk` (Apache-2.0), with its
 own notices in its package.
+
+Solar Manager and its logo are trademarks of Solar Manager AG. This integration is unofficial and is not affiliated with, endorsed or sponsored by Solar Manager AG.

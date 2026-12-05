@@ -101,3 +101,5 @@ pendant une pause), ou une fois par clic après une clé refusée.
 - Réponses bornées (1 Mo, 15 s).
 - Pays : Suisse (Solar Manager se vend aussi en Allemagne et en Autriche ; cela
   devrait y marcher aussi, sans essai).
+
+Solar Manager et son logo sont des marques de Solar Manager AG. Cette intégration est non officielle, sans lien avec Solar Manager AG ni approuvée par Solar Manager AG.

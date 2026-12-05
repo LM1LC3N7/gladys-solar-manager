@@ -10,6 +10,10 @@ the notes of the version's GitHub Release.
 
 ## [Unreleased]
 
+### Changed
+
+- Trademark notice for Solar Manager and its logo (README, docs, third-party notices)
+
 ## [0.1.1] - 2026-12-04
 
 ### Added
