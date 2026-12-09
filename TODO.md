@@ -33,7 +33,7 @@ to date at the end of every milestone.
 
 ## Decisions
 
-- **Logo (2026-12-05)**: none. solarmanager.ch, /category/presse/, /rechtliches/: no press kit or brand rules (logos only as site images); logo not used, notice kept.
+- **Logo (2026-12-09)**: official logo taken from the header of https://www.solarmanager.ch (logo.svg, light on a dark card); /impressum/ and /agb/ have no logo or brand rule (holder Solar Manager AG read in the impressum); trademark notice kept.
 - **Version 0.1.0** set by hand (package.json, lock, manifest, `docker_image`);
   never written in `src/` (read from package.json) nor in the tests.
 - **API v3 only** (v1 read paths deprecated in the spec 1.100.0). The checked
