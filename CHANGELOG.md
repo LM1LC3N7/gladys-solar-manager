@@ -10,6 +10,8 @@ the notes of the version's GitHub Release.
 
 ## [Unreleased]
 
+## [0.1.3] - 2026-12-09
+
 ### Changed
 
 - Cover: the official logo of Solar Manager (with its trademark notice)
@@ -52,6 +54,7 @@ the notes of the version's GitHub Release.
   readable server date, a saved position ahead of the local clock waits instead
   of being placed again; a value of 0 is no longer logged as a held jump.
 
-[Unreleased]: https://github.com/LM1LC3N7/gladys-solar-manager/compare/v0.1.2...HEAD
+[Unreleased]: https://github.com/LM1LC3N7/gladys-solar-manager/compare/v0.1.3...HEAD
+[0.1.3]: https://github.com/LM1LC3N7/gladys-solar-manager/compare/v0.1.2...v0.1.3
 [0.1.2]: https://github.com/LM1LC3N7/gladys-solar-manager/compare/v0.1.1...v0.1.2
 [0.1.1]: https://github.com/LM1LC3N7/gladys-solar-manager/releases/tag/v0.1.1

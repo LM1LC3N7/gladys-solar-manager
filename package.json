@@ -1,6 +1,6 @@
 {
   "name": "gladys-solar-manager",
-  "version": "0.1.2",
+  "version": "0.1.3",
   "private": true,
   "description": "Solar Manager (Switzerland) for Gladys Assistant through the official v3 cloud API: solar production, home consumption, grid and battery, read only.",
   "type": "module",
