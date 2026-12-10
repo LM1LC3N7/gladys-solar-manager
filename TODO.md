@@ -132,3 +132,5 @@ to date at the end of every milestone.
 ## Next patch
 
 - Review r3 minors (`_lots/lot28/reviews/solar-manager-r3.md`): a constant offset of more than 15 s (e.g. `t` in the middle of the period) counts nothing, forever, while the status stays "Connected": show it in the status; reviewer mutant T4 survives: add an app test where a cursor ahead is placed back when the response is dated.
+
+Bug confirmed by the Tigo review (lot 31): if the credentials change while /data is unreadable, the /data re-read timer (bound to `generation`) stops for good and the status still says "re-read every 10 s". Fix as in gladys-tigo-energy (mutant 29).
